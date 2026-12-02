@@ -35,6 +35,15 @@ The MCP server `instructions` SHALL contain a compact intent-to-tool routing tab
 - **WHEN** the `rf-locators` skill is in the catalog and a client reads the server `instructions`
 - **THEN** the routing table sends writing or fixing UI steps (Browser, SeleniumLibrary, AppiumLibrary) to reading `skill://rf-locators/SKILL.md` first
 
+#### Scenario: Instructions route specifications to the BDD skill
+- **WHEN** a skill named `rf-bdd` is among the skills the server finds at startup (the installed `robotframework-plugins` 5.1.0 or newer, a ref-channel snapshot that has it, a `--skills-dir` folder, or the startup project's own skills) and a client reads the server `instructions`
+- **THEN** the routing table sends Gherkin or Given/When/Then given as input to reading `skill://rf-bdd/SKILL.md` first
+- **AND** the row does not name acceptance criteria, rules or requirements in general
+
+#### Scenario: No BDD row without the skill
+- **WHEN** no skill named `rf-bdd` is found at startup, for example with `robotframework-plugins` 5.0.0 or without the package
+- **THEN** the routing table has no row that names `rf-bdd`
+
 ### Requirement: Verified library cookbooks as skill references
 The built-in skills SHALL carry verified library cookbooks as `references/` files or companion skills: locators (including shadow DOM and iframes) for Browser, SeleniumLibrary and AppiumLibrary; RequestsLibrary for REST, SOAP/XML and GraphQL; and an intent-to-keyword and library-chooser table replacing `get_locator_guidance`, `intent_action` and `recommend_libraries`. An automated test SHALL execute every snippet.
 
@@ -203,19 +212,29 @@ When the server starts in server mode with no pinned root and the folder it star
 - **THEN** the `instructions` list that project's skills in the skill catalog and carry no such note
 
 ### Requirement: Instructions translate official skill commands to rf-mcp tools
-When official skills are served, the server `instructions` SHALL state that those skills describe `robotcode` commands and SHALL map each to its rf-mcp tool: `robotcode repl` to `rf_repl`, `robot` to `rf_run`, `discover` to `rf_discover`, `analyze` to `rf_analyze`, `results` to `rf_results`, `doc` and `libdoc` to `rf_doc`, and `debug` to `rf_debug`. The instructions SHALL stay under 2,500 characters.
+When official skills are served, the server `instructions` SHALL state that those skills describe `robotcode` commands, SHALL map each command to its rf-mcp tool, and SHALL name `skill://rf-robotcode/SKILL.md` as the `robotcode` skill those skills refer to. The instructions SHALL stay under 2,500 characters.
 
 #### Scenario: Official skills served
 - **WHEN** `robotframework-plugins` is installed and a client reads the server `instructions`
-- **THEN** they contain the command-to-tool mapping and are at most 2,500 characters long
+- **THEN** they map `robotcode repl` to `rf_repl`, `robot` to `rf_run`, `discover` to `rf_discover`, `analyze` to `rf_analyze`, `results` to `rf_results`, `doc` and `libdoc` to `rf_doc`, and `debug` to `rf_debug`
+- **AND** they name `skill://rf-robotcode/SKILL.md` as the official skills' `robotcode` skill, and are at most 2,500 characters long
 
 #### Scenario: No official skills
 - **WHEN** `robotframework-plugins` is not installed
 - **THEN** the `instructions` carry no command-to-tool mapping
 
 ### Requirement: Official skills take one line in the instructions catalogue
-The skill catalogue in the server `instructions` SHALL list project skills, `--skills-dir` skills and built-in skills one row each, and SHALL summarise the official skills in one line that points to `list_resources` and says that the skills matching the project's libraries are attached to the first tool result. The built-in `rf-robotcode` row SHALL always fit.
+The skill catalogue in the server `instructions` SHALL list project skills, `--skills-dir` skills and built-in skills one row each, in that order after the built-in `rf-robotcode` row, and SHALL summarise the official skills in one line. The catalogue heading, the official skills line and the `rf-robotcode` row SHALL always fit. A skill whose row does not fit SHALL be named in one final row that points to `list_resources`.
 
 #### Scenario: Catalogue with the official package
-- **WHEN** `robotframework-plugins` bundling nine skills is installed and a client reads the server `instructions`
-- **THEN** the catalogue holds a row for `skill://rf-robotcode/SKILL.md` and one line for the official skills, not a row for each of them
+- **WHEN** `robotframework-plugins` bundling ten skills is installed and a client reads the server `instructions`
+- **THEN** the catalogue holds a row for `skill://rf-robotcode/SKILL.md` and one line that starts "Official skills (10, robotframework-plugins)", not a row for each of them and not the words "library skills"
+- **AND** that line points to `list_resources` and says that the skills matching the project's libraries come with the first tool result
+
+#### Scenario: Project skills next to the official package
+- **WHEN** the server starts in server mode in a project with two project skills, `robotframework-plugins` serves ten skills including `rf-bdd`, and a client reads the server `instructions`
+- **THEN** each project skill has a row or is named in the final `list_resources` row, the `rf-robotcode` row is present, and the instructions are at most 2,500 characters long
+
+#### Scenario: Custom hints that fail to load
+- **WHEN** custom hint rules fail to load, the server starts outside any project, `robotframework-plugins` serves `rf-bdd`, and a client reads the server `instructions`
+- **THEN** they say that custom hints were not loaded and point to `rf-mcp doctor` for the details, keep the catalogue heading, the official skills line and the `rf-robotcode` row, and are at most 2,500 characters long
