@@ -86,8 +86,8 @@ def token(username: Annotated[str, Form()], password: Annotated[str, Form()], gr
 def create(body: InvoiceIn, response: Response, u: str = Depends(user)):
     SEQ["n"] += 1
     i = SEQ["n"]
-    lines = [dict(l.model_dump(), line_total=money(Decimal(str(l.unit_price)) * l.qty)) for l in body.lines]
-    net = money(sum(Decimal(str(l["line_total"])) for l in lines))
+    lines = [dict(line.model_dump(), line_total=money(Decimal(str(line.unit_price)) * line.qty)) for line in body.lines]
+    net = money(sum(Decimal(str(line["line_total"])) for line in lines))
     vat = money(Decimal(str(net)) * Decimal("0.16" if BUG == "vat" else "0.19"))
     inv = dict(id=i, number=f"INV-{i:05d}", customer=body.customer.model_dump(), lines=lines, currency=body.currency,
                paid=body.paid, net=net, vat=vat, gross=money(Decimal(str(net)) + Decimal(str(vat))), attachments=[])

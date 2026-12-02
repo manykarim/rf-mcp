@@ -336,7 +336,7 @@ def test_doctor_without_the_official_package(outside: Path, capsys) -> None:
 
 # library-aware-skill-retrieval 7.1: the instructions with official skills.
 
-_MAPPING = "robotcode repl = rf_repl"
+_MAPPING = "repl=rf_repl"
 _NINE = {
     "rf-core": {"skills": {"rf-language": (), "rf-python-library": (), "rf-setup": ()}, "libraries": []},
     "rf-web": {"skills": {"rf-browser": (), "rf-selenium": ()}, "libraries": []},
@@ -354,8 +354,9 @@ def test_instructions_with_official_skills(outside: Path, tmp_path: Path, monkey
     monkeypatch.chdir(shop)
     text = _server().instructions or ""
     assert len(text) <= 2500
-    assert _MAPPING in text and "rf_debug" in text
-    assert "Official library skills (9, robotframework-plugins): list_resources" in text
+    assert _MAPPING in text and "debug=rf_debug" in text
+    assert "Their robotcode skill is skill://rf-robotcode/SKILL.md." in text
+    assert "Official skills (9, robotframework-plugins): list_resources" in text and "library skills" not in text
     assert "| rf-robotcode | skill://rf-robotcode/SKILL.md |" in text
     assert "skill://shop-conventions/SKILL.md" in text and "skill://shop-data/SKILL.md" in text
     assert "skill://rf-browser/SKILL.md" not in text  # one line, not a row each
@@ -364,5 +365,146 @@ def test_instructions_with_official_skills(outside: Path, tmp_path: Path, monkey
 
 def test_instructions_without_official_skills(outside: Path) -> None:
     text = _server().instructions or ""
-    assert _MAPPING not in text and "Official library skills" not in text
+    assert _MAPPING not in text and "Official skills" not in text and "robotcode skill is" not in text
     assert "| rf-requests | skill://rf-requests/SKILL.md |" in text
+
+
+# rf-bdd-routing: the rf-bdd row (D1, D2) and a catalogue that keeps every name (D4).
+
+_BDD_ROW = "| Gherkin or Given/When/Then given as input | read skill://rf-bdd/SKILL.md first |"
+_TEN = {**_NINE, "rf-core": {"skills": {**_NINE["rf-core"]["skills"], "rf-bdd": ()}, "libraries": []}}
+_LIMIT = 2500
+
+
+def _long_skill_project(path: Path, *skills: str) -> Path:
+    """A project whose skills have descriptions longer than a catalogue row keeps (110 characters)."""
+    _skill_project(path, *skills)
+    for name in skills:
+        long = f"{name}: " + "conventions for this project's suites, resources, data and naming, " * 2
+        (path / ".robotframework" / "skills" / name / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {long.strip()}\n---\n\n# {name}\n", encoding="utf-8"
+        )
+    return path
+
+
+def _instructions(cfg: ServerConfig, **kwargs) -> str:
+    from robotmcp.skills.provider import discover_skill_summaries
+
+    return build_server_instructions(cfg, discover_skill_summaries(resolve_skill_roots(cfg)), **kwargs)
+
+
+def _assert_catalogue_head(text: str) -> None:
+    assert len(text) <= _LIMIT
+    assert "## Skills (read with read_resource)" in text
+    assert "| rf-robotcode | skill://rf-robotcode/SKILL.md |" in text
+
+
+def _named(text: str, name: str) -> bool:
+    """`name` has a row or is named in the final `more skills` row."""
+    if f"| {name} | skill://{name}/SKILL.md |" in text:
+        return True
+    prefix = "| more skills | list_resources | "
+    more = [line for line in text.splitlines() if line.startswith(prefix)]
+    return bool(more) and name in more[-1].removeprefix(prefix).removesuffix(" |").split(", ")
+
+
+def test_bdd_row_with_rf_bdd(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    text = _server().instructions or ""
+    assert _BDD_ROW in text
+    assert "Official skills (10, robotframework-plugins)" in text
+    _assert_catalogue_head(text)
+
+
+def test_no_bdd_row_without_rf_bdd(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    assert "rf-bdd" not in (_server().instructions or "")  # no package
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_NINE)
+    assert "rf-bdd" not in (_server().instructions or "")
+
+
+def test_bdd_row_from_a_ref_snapshot(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from robotmcp.skills import official
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_NINE)
+    from robotframework_plugins import bundle as fake
+
+    fake.remote.publish("latest", "1" * 40, _TEN)  # a snapshot that adds rf-bdd to a bundle without it
+    snap = fake.fetch("latest")
+    official.record_fetch("latest", snap, catalog_format=1, package_version="2026.11.0")
+    official.load_official_skills.cache_clear()
+    assert "rf-bdd" not in (_server(official_skills="bundled").instructions or "")
+    text = _server(official_skills="latest").instructions or ""
+    assert _BDD_ROW in text and "Official skills (10, robotframework-plugins)" in text
+
+
+def test_bdd_row_from_a_project_skill_shadowing_the_official_one(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    shop = _skill_project(outside / "shop", "rf-bdd")
+    monkeypatch.chdir(shop)
+    text = _server().instructions or ""
+    assert _BDD_ROW in text
+    assert "Official skills (9, robotframework-plugins)" in text  # the project's rf-bdd is served instead
+    assert _named(text, "rf-bdd")
+    _assert_catalogue_head(text)
+
+
+def test_catalogue_names_project_skills_next_to_ten_official_skills(
+    outside: Path, tmp_path: Path, monkeypatch
+) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    shop = _long_skill_project(outside / "shop", "team-conventions", "test-data")
+    monkeypatch.chdir(shop)
+    text = _server().instructions or ""
+    _assert_catalogue_head(text)
+    assert _BDD_ROW in text
+    assert _named(text, "team-conventions") and _named(text, "test-data")
+    assert "| ... | list_resources |" not in text
+
+
+def test_catalogue_keeps_its_head_when_custom_hints_fail(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    errors = [f"hints.toml:{n}: rule 'r{n}': " + "x" * 100 for n in range(3)]
+    assert all(len(e) >= 120 for e in errors)
+    text = _instructions(ServerConfig(execution_mode="server"), hint_load_errors=errors)
+    _assert_catalogue_head(text)
+    assert _BDD_ROW in text and "Official skills (10, robotframework-plugins)" in text
+    assert "Custom hints not loaded" in text and "rf-mcp doctor" in text
+    assert "Project skills: list_resources shows them" in text  # started outside any project
+
+
+def test_catalogue_in_client_mode(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    shop = _long_skill_project(outside / "shop", "team-conventions", "test-data")
+    text = _instructions(ServerConfig(execution_mode="client", workspace_root=shop))
+    _assert_catalogue_head(text)
+    assert _BDD_ROW in text
+    assert _named(text, "team-conventions") and _named(text, "test-data")
+
+
+def test_catalogue_cuts_names_only_when_they_do_not_fit(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    names = [f"project-skill-with-a-long-name-{n:02d}" for n in range(12)]
+    shop = _long_skill_project(outside / "shop", *names)
+    monkeypatch.chdir(shop)
+    for errors in ((), ["hints.toml:1: " + "y" * 400]):
+        text = _instructions(ServerConfig(execution_mode="server"), hint_load_errors=errors)
+        _assert_catalogue_head(text)
+        last = text.splitlines()[-1]
+        assert last.startswith("| more skills | list_resources | ") and last.endswith(", ... |")
+        if errors:
+            assert "rf-mcp doctor" in text

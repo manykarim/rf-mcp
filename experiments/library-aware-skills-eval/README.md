@@ -55,3 +55,9 @@ uv run python experiments/library-aware-skills-eval/report.py <scratch>/eval-wor
 
 Results are appended one JSON line per run. A second invocation skips the runs already in the file, so an
 interrupted run can be continued. Each run's project, suite and transcript stay under `<workdir>/runs/`.
+
+`--max-tokens` sets the completion budget per reply, reasoning included (default 32,000). The results recorded
+below used a fixed 8,000. With that cap, reasoning models sometimes spent the whole budget on reasoning and returned
+an empty reply (`finish_reason: "length"`), which ended the run. The harness now asks again up to three times after
+an empty reply and records each one in `empty_replies`; their tokens and cost count toward the run. HTTP 429 is
+retried after the `Retry-After` pause, at least 20 seconds.

@@ -51,7 +51,7 @@ It empowers coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravi
      2. External plugin directories via `--skills-dir` / `RF_MCP_SKILLS_DIR`, for example a clone or company mirror of [`MarketSquare/robotframework-plugins`](https://github.com/MarketSquare/robotframework-plugins)
      3. The official Robot Framework skills from [`robotframework-plugins`](https://pypi.org/project/robotframework-plugins/), installed with rf-mcp
      4. Built-in skills: `rf-robotcode` (tool routing, triage, debugging, REPL authoring, results, analysis, configuration; maps the upstream robotcode practices P1-P46), `rf-locators` (Browser, SeleniumLibrary, AppiumLibrary and PlatynUI locators, shadow DOM and iframes, keyword per intent, library chooser) and `rf-requests` (RequestsLibrary for REST, SOAP/XML and GraphQL). Detail lives in `references/` files, e.g. `skill://rf-robotcode/references/triage.md`.
-   - The server `instructions` are a short intent routing table plus the authoring loop and its finish condition (done only when `rf_analyze` is clean and `rf_run` passes).
+   - The server `instructions` are a short intent routing table plus the authoring loop and its finish condition (done only when `rf_analyze` is clean and `rf_run` passes). When `rf-bdd` is served, a row sends Gherkin or Given/When/Then given as input to `skill://rf-bdd/SKILL.md` first. The skill catalogue keeps every name: skills whose row does not fit within the 2,500-character budget are listed in a final `more skills` row that points to `list_resources`.
 
 4. **OpenTelemetry Observability**:
    - Built-in child spans (`rf_mcp.discover`, `rf_mcp.analyze`, `rf_mcp.doc`, `rf_mcp.run`, `rf_mcp.results`, `rf_mcp.repl`, `rf_mcp.debug`, `rf_mcp.diagnose`) nested under FastMCP server spans, plus metrics (`rf_mcp.commands.total`, `rf_mcp.command.duration_ms`, `rf_mcp.hints.generated`, `rf_mcp.skills.read`, `rf_mcp.skills.pointed`).
@@ -66,8 +66,11 @@ and `robot.toml` your tests use. Older uv versions (0.9 is confirmed) refuse rob
 during the install unless `--prerelease=allow` is passed.
 
 rf-mcp installs the official Robot Framework skills with it: the
-[`robotframework-plugins`](https://github.com/MarketSquare/robotframework-plugins) package (5.0.0 or newer). Its skills for Browser, SeleniumLibrary, RequestsLibrary, AppiumLibrary and PlatynUI
-are served over MCP, and the ones that match your project's libraries are attached to the agent's first tool result.
+[`robotframework-plugins`](https://github.com/MarketSquare/robotframework-plugins) package (5.0.0 or newer). Its
+general `rf-core` skills (the Robot Framework language, Python keyword libraries, project setup and, from 5.1.0,
+Gherkin/BDD with `rf-bdd`) and its library skills for Browser, SeleniumLibrary, RequestsLibrary, AppiumLibrary and
+PlatynUI are served over MCP. The library skills that match your project's libraries are attached to the agent's
+first tool result.
 To get newer skills without a new rf-mcp release, run `uv tool upgrade rf-mcp`. To pin them, run
 `uv tool install rf-mcp --with robotframework-plugins==<version>`. To follow the repository between releases, set a
 channel such as `stable` with `rf-mcp init --official-skills stable` and fetch it with
