@@ -1,4 +1,4 @@
-"""Unit and integration tests for Skills over MCP (`SkillsDirectoryProvider` + `ResourcesAsTools`)."""
+"""Unit and integration tests for Skills over MCP (fastmcp's skills API + `ResourcesAsTools`)."""
 
 from __future__ import annotations
 
@@ -382,7 +382,7 @@ def _long_skill_project(path: Path, *skills: str) -> Path:
     for name in skills:
         long = f"{name}: " + "conventions for this project's suites, resources, data and naming, " * 2
         (path / ".robotframework" / "skills" / name / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: {long.strip()}\n---\n\n# {name}\n", encoding="utf-8"
+            f'---\nname: {name}\ndescription: "{long.strip()}"\n---\n\n# {name}\n', encoding="utf-8"
         )
     return path
 
@@ -508,3 +508,102 @@ def test_catalogue_cuts_names_only_when_they_do_not_fit(outside: Path, tmp_path:
         assert last.startswith("| more skills | list_resources | ") and last.endswith(", ... |")
         if errors:
             assert "rf-mcp doctor" in text
+
+
+# require-fastmcp-4-2: skills through fastmcp 4.2's skills API; invalid folders are skipped, listings stay compact.
+
+
+def _invalid_skill(folder: Path, frontmatter: str) -> Path:
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(f"---\n{frontmatter}\n---\n\n# Invalid\n", encoding="utf-8")
+    return folder
+
+
+def test_scan_skips_a_folder_whose_name_differs_from_its_skill(tmp_path: Path) -> None:
+    from robotmcp.skills.provider import scan_skills
+    from tests.conftest import make_skill
+
+    make_skill(tmp_path, "team-data")
+    bad = _invalid_skill(tmp_path / "team_conventions", "name: team-conventions\ndescription: Team rules.")
+    scan = scan_skills([tmp_path])
+    assert list(scan.skills) == ["team-data"]
+    assert [folder for folder, _ in scan.invalid] == [bad]
+    assert "must match its SKILL.md name" in scan.invalid[0][1]
+
+
+def test_scan_skips_a_skill_without_a_description(tmp_path: Path) -> None:
+    from robotmcp.skills.provider import scan_skills
+
+    _invalid_skill(tmp_path / "no-desc", "name: no-desc")
+    scan = scan_skills([tmp_path])
+    assert scan.skills == {}
+    assert scan.invalid[0][1].startswith("description")
+
+
+def test_scan_reports_frontmatter_that_is_not_yaml(tmp_path: Path) -> None:
+    from robotmcp.skills.provider import scan_skills
+
+    _invalid_skill(tmp_path / "colon", "name: colon\ndescription: Use when: writing tests")
+    assert "not valid YAML" in scan_skills([tmp_path]).invalid[0][1]
+
+
+async def test_an_invalid_project_skill_falls_back_to_the_official_one(
+    outside: Path, tmp_path: Path, monkeypatch
+) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    shop = _skill_project(outside / "shop")
+    _invalid_skill(shop / ".robotframework" / "skills" / "rf-bdd", "name: rf-bdd")
+    async with Client(_server(workspace_root=shop), **_LEGACY) as client:
+        assert "From rf-core." in await _read(client, "skill://rf-bdd/SKILL.md")
+
+
+async def test_one_invalid_project_skill_does_not_hide_the_others(outside: Path, fake_bundle, caplog) -> None:
+    import logging
+
+    shop = _skill_project(outside / "shop", "team-data")
+    bad = _invalid_skill(shop / ".robotframework" / "skills" / "team_conventions", "name: team-conventions\ndescription: x")
+    with caplog.at_level(logging.WARNING, logger="robotmcp.skills.provider"):
+        async with Client(_server(workspace_root=shop), **_LEGACY) as client:
+            uris = await _skill_uris(client)
+            await _skill_uris(client)
+            assert {"skill://team-data/SKILL.md", "skill://rf-browser/SKILL.md", "skill://rf-robotcode/SKILL.md"} <= uris
+            assert not any("team_conventions" in u or "team-conventions" in u for u in uris)
+            assert "rf-robotcode" in await _read(client, "skill://rf-robotcode/SKILL.md")
+    assert sum(str(bad) in r.getMessage() for r in caplog.records) == 1  # once, not per request
+
+
+async def test_listing_names_each_skill_twice_and_files_read_by_uri(outside: Path) -> None:
+    from tests.conftest import make_skill
+
+    shop = _skill_project(outside / "shop")
+    make_skill(shop / ".robotframework" / "skills", "team-data", "fixtures.md", "naming.md")
+    async with Client(_server(workspace_root=shop), **_LEGACY) as client:
+        uris = await _skill_uris(client)
+        assert {u for u in uris if u.startswith("skill://team-data/")} == {
+            "skill://team-data/SKILL.md",
+            "skill://team-data/_manifest",
+        }
+        assert await client.list_resource_templates() == []
+        manifest = await _read(client, "skill://team-data/_manifest")
+        assert "references/naming.md" in manifest
+        assert (await _read(client, "skill://team-data/references/naming.md")).strip() == "# naming.md"
+
+
+def test_the_server_starts_without_deprecation_warnings(outside: Path, fake_bundle) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        _server()
+
+
+def test_the_catalogue_leaves_an_invalid_project_skill_out(outside: Path, tmp_path: Path, monkeypatch) -> None:
+    from tests.conftest import install_fake_bundle
+
+    install_fake_bundle(monkeypatch, tmp_path / "official", plugins=_TEN)
+    shop = _skill_project(outside / "shop")
+    _invalid_skill(shop / ".robotframework" / "skills" / "team_conventions", "name: team-conventions\ndescription: x")
+    monkeypatch.chdir(shop)
+    text = _server().instructions or ""
+    _assert_catalogue_head(text)
+    assert "team_conventions" not in text and "team-conventions" not in text

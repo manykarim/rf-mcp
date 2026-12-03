@@ -42,7 +42,7 @@ def state_path() -> Path:
 
 
 def _now() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")  # noqa: UP017 (Python 3.10)
+    return _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
 
 
 def read_state() -> dict[str, dict[str, Any]]:
@@ -143,7 +143,7 @@ def is_commit(ref: str) -> bool:
 
 def _bundle() -> Any:
     try:
-        from robotframework_plugins import bundle  # type: ignore[import-not-found]
+        from robotframework_plugins import bundle
     except ImportError:
         return None
     return bundle
@@ -250,8 +250,8 @@ def refresh_due(channel: str, hours: float, *, now: _dt.datetime | None = None) 
     except ValueError:
         return True
     if last.tzinfo is None:
-        last = last.replace(tzinfo=_dt.timezone.utc)  # noqa: UP017 (Python 3.10)
-    current = now or _dt.datetime.now(_dt.timezone.utc)  # noqa: UP017 (Python 3.10)
+        last = last.replace(tzinfo=_dt.UTC)
+    current = now or _dt.datetime.now(_dt.UTC)
     return current - last >= _dt.timedelta(hours=hours)
 
 

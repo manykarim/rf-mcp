@@ -244,3 +244,27 @@ def test_only_file_uris_become_roots(tmp_path: Path) -> None:
 def test_vscode_root_uri_with_encoded_drive_colon() -> None:
     # VS Code 1.145 sends workspace folders as file:///c%3A/... (lowercase drive, encoded colon).
     assert file_uri_to_path("file:///c%3A/work/my%20shop") == Path("C:/work/my shop")
+
+
+_PUBLISHED_ANNOTATIONS = {  # as published before require-fastmcp-4-2 moved to MCP SDK v2 field names
+    "list_resources": {"readOnlyHint": True},
+    "read_resource": {"readOnlyHint": True},
+    "rf_analyze": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    "rf_debug": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "rf_diagnose": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "rf_discover": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "rf_doc": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "rf_repl": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
+    "rf_results": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "rf_run": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+}
+
+
+async def test_tool_annotations_are_published_with_their_mcp_names(tmp_path: Path) -> None:
+    async with Client(create_server(ServerConfig(execution_mode="server", workspace_root=tmp_path))) as client:
+        published = {
+            t.name: t.annotations.model_dump(by_alias=True, exclude_none=True)
+            for t in await client.list_tools()
+            if t.annotations
+        }
+    assert published == _PUBLISHED_ANNOTATIONS

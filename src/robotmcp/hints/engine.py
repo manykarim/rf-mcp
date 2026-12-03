@@ -22,6 +22,11 @@ class Hint(BaseModel):
 
 
 HintKind = Literal["runtime", "static", "any"]
+HintTarget = Literal["runtime", "static"]
+
+
+def _runtime_only() -> list[HintTarget]:
+    return ["runtime"]
 
 
 class HintRule(BaseModel):
@@ -39,7 +44,7 @@ class HintRule(BaseModel):
     message: str
     fix_examples: list[str] = Field(default_factory=list)
     relevance: int = 50
-    applies_to: list[Literal["runtime", "static"]] = Field(default_factory=lambda: ["runtime"])
+    applies_to: list[HintTarget] = Field(default_factory=_runtime_only)
     library_pattern: str | None = None
     """Only for this library: tested against the context's libraries, or the error text when none are known."""
     skills: list[str] = Field(default_factory=list)

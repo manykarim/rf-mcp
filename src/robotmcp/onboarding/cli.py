@@ -19,7 +19,7 @@ from robotmcp.runner.cli_runner import resolve_robotcode_executable
 from robotmcp.runner.environment import EnvironmentResolver
 from robotmcp.runner.shell_escape import build_agent_env
 from robotmcp.skills.official import BUNDLED, fetch_and_record, load_official_skills
-from robotmcp.skills.provider import discover_skill_summaries, resolve_skill_roots
+from robotmcp.skills.provider import discover_skill_summaries, resolve_skill_roots, scan_skills
 
 AGENT_SKILL_TARGETS: dict[str, str] = {
     "claude": ".claude/skills",
@@ -168,6 +168,7 @@ def run_doctor(
     rc_info = _check_robotcode_status(ws_root, list(env.command_prefix))
     skill_roots = resolve_skill_roots(cfg)
     skills = discover_skill_summaries(skill_roots)
+    invalid_skills = [{"folder": str(folder), "reason": reason} for folder, reason in scan_skills(skill_roots).invalid]
     official = load_official_skills(cfg.official_skills)  # reads the state file, never the network
     hints_path = cfg.resolve_hints_file()
     hint_errors = load_custom_rules_with_errors(hints_path)[1] if hints_path else []
@@ -198,6 +199,7 @@ def run_doctor(
         "uv": uv,
         "robotcode": rc_info,
         "skills": skills,
+        "invalid_skills": invalid_skills,
         "official_skills": {
             "channel": official.channel,
             "served": "snapshot" if official.from_snapshot else "bundled",
@@ -239,6 +241,10 @@ def run_doctor(
         if rc_info["install_hint"] and env.libraries_visible:
             print(f"Install Hint   : {rc_info['install_hint']}")
         print(f"Active Skills  : {', '.join(s['name'] for s in skills) or 'none'}")
+        if invalid_skills:
+            print("Invalid Skills : not served (fix the folder, or rename it to match its SKILL.md name)")
+            for item in invalid_skills:
+                print(f"  {item['folder']}: {item['reason']}")
         if official.installed and official.from_snapshot:
             print(
                 f"Official Skills: snapshot of {official.channel!r} at {(official.commit or '')[:12]} "

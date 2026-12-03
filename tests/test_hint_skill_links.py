@@ -179,3 +179,28 @@ def test_the_documented_company_catalogue_loads(tmp_path: Path) -> None:
     (plugin / "catalog.yaml").write_text(_block("yaml", "acme-robot"), encoding="utf-8")
     [m] = match({"acme-robot": "3.2"}, skills_dir_entries([tmp_path]), ["acme-robot"])
     assert (m.library, m.uri, m.supported) == ("AcmeLibrary", "skill://acme-robot/SKILL.md", True)
+
+
+def test_an_invalid_skill_is_not_linked(tmp_path: Path) -> None:
+    """require-fastmcp-4-2: links and pointers name only skills that are served."""
+    make_skill(tmp_path / "skills", "s", "a.md")
+    (tmp_path / "skills" / "t").mkdir()
+    (tmp_path / "skills" / "t" / "SKILL.md").write_text("---\nname: t\n---\n\n# No description\n", encoding="utf-8")
+    served = served_skills([tmp_path / "skills"])
+    assert resolve_skill_uri("skill://s/SKILL.md", served)
+    assert not resolve_skill_uri("skill://t/SKILL.md", served)
+
+
+def test_an_invalid_library_skill_gets_no_pointer(tmp_path: Path, fake_bundle) -> None:
+    from robotmcp.skills.catalog import catalog_entries, match
+    from robotmcp.skills.provider import resolve_skill_roots
+
+    cfg = ServerConfig(execution_mode="server", workspace_root=tmp_path)
+    inventory = {"robotframework-browser": "20.6.0"}
+    assert [m.skill for m in match(inventory, catalog_entries(cfg), served_skills(resolve_skill_roots(cfg)))] == ["rf-browser"]
+    browser = fake_bundle["rf-web"] / "rf-browser" / "SKILL.md"
+    browser.write_text("---\nname: rf-browser\n---\n\n# No description\n", encoding="utf-8")
+    # the invalid official skill is not pointed to; the built-in catalogue fills in with its locator cookbook
+    assert [m.skill for m in match(inventory, catalog_entries(cfg), served_skills(resolve_skill_roots(cfg)))] == [
+        "rf-locators"
+    ]

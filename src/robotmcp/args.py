@@ -15,7 +15,8 @@ from typing import Annotated, Any, Literal, get_args
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.server.transforms import GetToolNext, Transform, VersionSpec
 from fastmcp.tools import Tool
-from pydantic import BeforeValidator
+from pydantic import BeforeValidator, GetCoreSchemaHandler
+from pydantic_core import core_schema
 
 
 def _python_literal(text: str) -> Any:
@@ -72,15 +73,20 @@ def _case_insensitive(choices: tuple[str, ...]):
     return _coerce
 
 
-def tolerant_literal(literal_type: Any) -> Any:
-    """Wrap a `Literal[...]` so values match case-insensitively."""
-    return Annotated[literal_type, BeforeValidator(_case_insensitive(get_args(literal_type)))]
+class CaseInsensitive:
+    """`Annotated[Literal[...], CaseInsensitive()]`: the literal's values match case-insensitively.
+
+    The published JSON schema stays the plain enum; type checkers see the plain `Literal`.
+    """
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: GetCoreSchemaHandler) -> core_schema.CoreSchema:
+        return core_schema.no_info_before_validator_function(_case_insensitive(get_args(source)), handler(source))
 
 
 StrList = Annotated[list[str], BeforeValidator(coerce_list)]
 StrDict = Annotated[dict[str, str], BeforeValidator(coerce_dict)]
-Target = tolerant_literal(Literal["server", "client"])
-Shell = tolerant_literal(Literal["powershell", "bash"])
+Target = Annotated[Literal["server", "client"], CaseInsensitive()]
+Shell = Annotated[Literal["powershell", "bash"], CaseInsensitive()]
 
 
 # Parameter names weak models sent instead of the published one (2026-11-07 Codex/GPT-5.6-Luna:

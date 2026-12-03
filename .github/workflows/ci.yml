@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, macos-latest, windows-latest ]
-        python-version: [ '3.10', '3.11', '3.12' ]
+        python-version: [ '3.11', '3.12' ]
 
     steps:
       - uses: actions/checkout@v7
@@ -46,6 +46,28 @@ jobs:
           name: pytest-${{ matrix.os }}-${{ matrix.python-version }}
           path: results/pytest.xml
           if-no-files-found: ignore
+
+  typecheck:
+    # A correctness gate like the tests: any type error fails the build. Unlike the
+    # quality job below, whose findings never fail it (change: require-fastmcp-4-2).
+    name: Type check (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: 'latest'
+
+      - name: Setup Python 3.11 (via uv)
+        run: uv python install 3.11
+
+      - name: Install dependencies (dev)
+        run: uv sync --python 3.11 --group dev
+
+      - name: mypy
+        run: uv run --python 3.11 mypy
 
   installability:
     # Installs the built wheel as a THIRD-PARTY dependency with DEFAULT resolver

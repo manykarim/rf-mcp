@@ -188,6 +188,22 @@ async def test_published_schema_stays_plain(tmp_path: Path) -> None:
     assert action["enum"] == ["summary", "show", "log", "stats", "diff", "merge"]
 
 
+def test_case_insensitive_literal_maps_to_the_declared_value() -> None:
+    """require-fastmcp-4-2: `CaseInsensitive` replaces the `tolerant_literal(...)` call that type checkers reject."""
+    from typing import Annotated, Literal
+
+    from pydantic import TypeAdapter, ValidationError
+
+    from robotmcp.args import CaseInsensitive
+
+    scope = TypeAdapter(Annotated[Literal["id", "project", "all"], CaseInsensitive()])
+    assert scope.validate_python("ID") == "id"
+    assert scope.validate_python(" Project ") == "project"
+    assert scope.json_schema() == {"enum": ["id", "project", "all"], "type": "string"}
+    with pytest.raises(ValidationError):
+        scope.validate_python("nope")
+
+
 # --- 14.2 rf_repl description teaches batching and inspection ------------------------------
 
 
