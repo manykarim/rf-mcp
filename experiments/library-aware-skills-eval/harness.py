@@ -41,6 +41,11 @@ from robotmcp.server import create_server
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 MAX_TOOL_CHARS = 16000
+#: Reasoning models spend the completion budget on reasoning first; 8,000 left some with empty replies.
+MAX_TOKENS = 32000
+RATE_LIMIT_PAUSE = 20.0
+#: How often a reply with neither text nor tool calls is asked for again before the run stops.
+EMPTY_REPLY_RETRIES = 3
 
 
 # --- secrets ----------------------------------------------------------------------------------------------------
@@ -217,6 +222,8 @@ class Run:
     seconds: float = 0.0
     stop: str = ""
     error: str = ""
+    #: The finish reason of each empty reply that was asked for again; their tokens and cost are in the totals.
+    empty_replies: list[str] = field(default_factory=list)
 
     @property
     def strict_pass(self) -> bool:
@@ -247,6 +254,13 @@ def chat(env: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
             last = RuntimeError(f"HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:300]}")
             if exc.code not in (408, 429, 500, 502, 503, 504):
                 break
+            if exc.code == 429:  # rate limited: wait as long as asked, at least RATE_LIMIT_PAUSE seconds
+                try:
+                    asked = float((exc.headers or {}).get("Retry-After") or 0)
+                except ValueError:
+                    asked = 0.0
+                time.sleep(max(asked, RATE_LIMIT_PAUSE) + random.random())
+                continue
         except (OSError, ValueError) as exc:
             last = exc
         time.sleep(2 ** attempt + random.random())
@@ -314,15 +328,17 @@ async def call(client: Client, name: str, args: dict[str, Any]) -> tuple[str, An
 
 
 async def agent_loop(env: dict[str, str], client: Client, instructions: str, prompt: str, run: Run,
-                     max_turns: int, transcript: list[dict[str, Any]], project: Path) -> None:
+                     max_turns: int, transcript: list[dict[str, Any]], project: Path,
+                     max_tokens: int = MAX_TOKENS) -> None:
     tools = tool_schemas(await client.list_tools()) + LOCAL_TOOLS
     messages: list[dict[str, Any]] = [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}]
     pointed: set[str] = set()
+    empty = 0
     for _ in range(max_turns):
         run.turns += 1
         out = await asyncio.to_thread(chat, env, {
             "model": run.model, "messages": messages, "tools": tools, "tool_choice": "auto",
-            "usage": {"include": True}, "max_tokens": 8000,
+            "usage": {"include": True}, "max_tokens": max_tokens,
         })
         usage = out.get("usage") or {}
         run.prompt_tokens += int(usage.get("prompt_tokens") or 0)
@@ -330,6 +346,12 @@ async def agent_loop(env: dict[str, str], client: Client, instructions: str, pro
         run.cost += float(usage.get("cost") or 0.0)
         msg = out["choices"][0]["message"]
         calls = msg.get("tool_calls") or []
+        if not calls and not (msg.get("content") or "").strip() and empty < EMPTY_REPLY_RETRIES:
+            empty += 1  # e.g. finish_reason "length": the budget went to reasoning; ask again
+            run.empty_replies.append(str(out["choices"][0].get("finish_reason") or ""))
+            transcript.append({"empty_reply": run.empty_replies[-1]})
+            continue
+        empty = 0
         messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")} | {"role": "assistant"})
         transcript.append({"assistant": msg.get("content"), "tool_calls": [c["function"] for c in calls]})
         if not calls:
@@ -408,7 +430,7 @@ async def one_run(env: dict[str, str], args: argparse.Namespace, fx: Fixtures, m
             try:
                 await asyncio.wait_for(
                     agent_loop(env, client, server.instructions or "", task.prompt.format(url=task.url(fx)), run,
-                               args.max_turns, transcript, project),
+                               args.max_turns, transcript, project, args.max_tokens),
                     args.run_timeout,
                 )
             except asyncio.TimeoutError:
@@ -464,6 +486,7 @@ def main() -> None:
     p.add_argument("--reps", type=int, default=1)
     p.add_argument("--jobs", type=int, default=3)
     p.add_argument("--max-turns", type=int, default=60)
+    p.add_argument("--max-tokens", type=int, default=MAX_TOKENS, help="completion budget per reply, reasoning included")
     p.add_argument("--run-timeout", type=float, default=1500)
     p.add_argument("--workdir", required=True, help="scratch folder for projects and fixtures (outside the repo)")
     p.add_argument("--out", required=True, help="results JSONL; existing rows are kept and skipped")

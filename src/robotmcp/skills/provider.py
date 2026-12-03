@@ -184,7 +184,7 @@ _ROUTING = """\
 | run tests | rf_run with by_longname or tags |
 | an existing test fails | rf_debug on its longname, not the REPL; several probes per send |
 | explore a page or API, write a new test | rf_repl |
-{ui_row}| an error the attached hints do not explain | rf_diagnose |
+{ui_row}{bdd_row}| an error the attached hints do not explain | rf_diagnose |
 
 ## Authoring loop
 {steps}
@@ -200,15 +200,19 @@ _READ_ROW = (
 )
 _PROJECT_SKILLS_NOTE = "Project skills: list_resources shows them once your workspace is known."
 _OFFICIAL_COMMANDS = (
-    "Official skills (robotframework-plugins) show robotcode commands; run them through rf-mcp: robotcode repl = "
-    "rf_repl, robot = rf_run, discover = rf_discover, analyze = rf_analyze, results = rf_results, doc/libdoc = "
-    "rf_doc, debug = rf_debug."
+    "Official skills show robotcode commands; run them through rf-mcp: repl=rf_repl, robot=rf_run, "
+    "discover=rf_discover, analyze=rf_analyze, results=rf_results, doc/libdoc=rf_doc, debug=rf_debug. "
+    "Their robotcode skill is skill://rf-robotcode/SKILL.md."
 )
 _OFFICIAL_CATALOG = (
-    "Official library skills ({count}, robotframework-plugins): list_resources; the ones matching your project's "
+    "Official skills ({count}, robotframework-plugins): list_resources; the ones matching your project's "
     "libraries come with your first tool result as project_skills."
 )
+_MORE_ROW = "| more skills | list_resources | {names} |"
+_HINTS_NOTE = "Custom hints not loaded (details: rf-mcp doctor): "
+_HINTS_SHORT = "Custom hints not loaded; see rf-mcp doctor."
 _UI_ROW ="| write or fix UI steps (Browser, Selenium, Appium) | read skill://rf-locators/SKILL.md first |\n"
+_BDD_ROW = "| Gherkin or Given/When/Then given as input | read skill://rf-bdd/SKILL.md first |\n"
 _READ_STEP = "Read every file you need in one rf_discover action=read call (globs work), not file by file."
 _STEPS = (
     "Start one rf_repl session and reuse it.",
@@ -225,41 +229,70 @@ def build_server_instructions(
     *,
     hint_load_errors: Sequence[str] = (),
 ) -> str:
-    """Build the MCP server instructions: an intent routing table, the authoring loop, and the skill catalog."""
+    """Build the MCP server instructions: an intent routing table, the authoring loop, and the skill catalog.
+
+    The catalogue heading, the official skills line and the `rf-robotcode` row always fit. The custom-hints note
+    gets the room they and the names of the other skills leave; rows follow while they fit, and the names of the
+    rest go into one final `more skills` row.
+    """
     mode = config.resolved_mode()
     steps = ((_READ_STEP,) if mode == "server" else ()) + _STEPS
+    names = {s["name"] for s in skills}
     text = _ROUTING.format(
         mode=mode,
         read_row=_READ_ROW if mode == "server" else "",
-        ui_row=_UI_ROW if any(s["name"] == "rf-locators" for s in skills) else "",
+        ui_row=_UI_ROW if "rf-locators" in names else "",
+        bdd_row=_BDD_ROW if "rf-bdd" in names else "",
         steps="\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1)),
     )
-    if hint_load_errors:
-        text += "\nCustom hints not loaded: " + "; ".join(hint_load_errors)[:300] + "\n"
     official_roots = set(load_official_skills(config.official_skills).skills_dirs.values())
     official = [s for s in skills if s.get("path") and Path(s["path"]).parent in official_roots]
-    if official:
-        text += "\n" + _OFFICIAL_COMMANDS + "\n"
-    catalog = ["", "## Skills (read with read_resource)"]
+    commands = "\n" + _OFFICIAL_COMMANDS + "\n" if official else ""
+    head = ["", "## Skills (read with read_resource)"]
     if mode == "server" and config.workspace_root is None and config.startup_root()[1] == "cwd":
-        catalog.append(_PROJECT_SKILLS_NOTE)  # started outside any project, e.g. VS Code user entries in the home folder
+        head.append(_PROJECT_SKILLS_NOTE)  # started outside any project, e.g. VS Code user entries in the home folder
     if official:
-        catalog.append(_OFFICIAL_CATALOG.format(count=len(official)))
-    catalog += ["| Skill | URI | About |", "|---|---|---|"]
+        head.append(_OFFICIAL_CATALOG.format(count=len(official)))
+    head += ["| Skill | URI | About |", "|---|---|---|"]
     rows = [s for s in skills if s not in official]
     rows.sort(key=lambda s: s["name"] != "rf-robotcode")  # how to use the tools: never cut off by the length limit
-    for s in rows:
-        desc = s["description"]
-        if len(desc) > 110:
-            desc = desc[:107].rstrip() + "..."
-        catalog.append(f"| {s['name']} | {s['uri']} | {desc} |")
-    lines = [text.rstrip("\n")]
-    for line in catalog:
-        if len("\n".join(lines + [line])) > INSTRUCTIONS_MAX_CHARS - 40:
-            lines.append("| ... | list_resources | more skills |")
-            break
-        lines.append(line)
-    return "\n".join(lines)
+    lines = [_catalog_row(s) for s in rows]
+    rest = [s["name"] for s in rows]
+
+    def more(skill_names: Sequence[str]) -> list[str]:
+        return [_MORE_ROW.format(names=", ".join(skill_names))] if skill_names else []
+
+    if hint_load_errors:  # the note gets what the catalogue head, its first row and the other names leave
+        reserved = head + lines[:1] + more(rest[1:])
+        room = INSTRUCTIONS_MAX_CHARS - len("\n".join([(text + commands).rstrip("\n")] + reserved)) - 2
+        text += "\n" + _hints_note(hint_load_errors, room) + "\n"
+    out = [(text + commands).rstrip("\n")] + head
+    for i, line in enumerate(lines):
+        if i == 0 or len("\n".join(out + [line] + more(rest[i + 1:]))) <= INSTRUCTIONS_MAX_CHARS:
+            out.append(line)
+            continue
+        left = rest[i:]
+        while left != ["..."] and len("\n".join(out + more(left))) > INSTRUCTIONS_MAX_CHARS:
+            left = left[: -2 if left[-1] == "..." else -1] + ["..."]  # cut names from the end
+        out += more(left)
+        break
+    return "\n".join(out)
+
+
+def _catalog_row(skill: dict[str, str]) -> str:
+    desc = skill["description"]
+    if len(desc) > 110:
+        desc = desc[:107].rstrip() + "..."
+    return f"| {skill['name']} | {skill['uri']} | {desc} |"
+
+
+def _hints_note(errors: Sequence[str], room: int) -> str:
+    """The custom-hints note, its error list cut to `room` characters (and 300); always names `rf-mcp doctor`."""
+    detail = "; ".join(errors)
+    keep = min(300, room - len(_HINTS_NOTE))
+    if len(detail) > keep:
+        detail = detail[: keep - 3].rstrip() + "..."
+    return _HINTS_NOTE + detail if keep >= 40 else _HINTS_SHORT
 
 
 class SkillReadMetrics(Middleware):

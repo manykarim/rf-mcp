@@ -27,9 +27,9 @@ app = L.app
 def new_invoice(u: str, customer: str, lines: list[dict], currency: str = "EUR", vat_rate: str = "0.19") -> dict:
     L.SEQ["n"] += 1
     i = L.SEQ["n"]
-    ls = [dict(sku=l["sku"], qty=l["qty"], unit_price=l["unit_price"],
-               line_total=L.money(Decimal(str(l["unit_price"])) * l["qty"])) for l in lines]
-    net = L.money(sum(Decimal(str(l["line_total"])) for l in ls))
+    ls = [dict(sku=line["sku"], qty=line["qty"], unit_price=line["unit_price"],
+               line_total=L.money(Decimal(str(line["unit_price"])) * line["qty"])) for line in lines]
+    net = L.money(sum(Decimal(str(line["line_total"])) for line in ls))
     vat = L.money(Decimal(str(net)) * Decimal(vat_rate))
     inv = dict(id=i, number=f"INV-{i:05d}", customer={"name": customer, "vat_id": None}, lines=ls, currency=currency,
                paid=False, net=net, vat=vat, gross=L.money(Decimal(str(net)) + Decimal(str(vat))), attachments=[])
@@ -64,8 +64,8 @@ def fault(f: Fault) -> Response:
 
 def inv_xml(inv: dict, all_lines=True) -> str:
     lines = inv["lines"] if all_lines else inv["lines"][:1]
-    ls = "".join(f"<l:Line><l:Sku>{escape(l['sku'])}</l:Sku><l:Qty>{l['qty']}</l:Qty><l:UnitPrice>{l['unit_price']:.2f}</l:UnitPrice>"
-                 f"<l:LineTotal>{l['line_total']:.2f}</l:LineTotal></l:Line>" for l in lines)
+    ls = "".join(f"<l:Line><l:Sku>{escape(line['sku'])}</l:Sku><l:Qty>{line['qty']}</l:Qty><l:UnitPrice>{line['unit_price']:.2f}</l:UnitPrice>"
+                 f"<l:LineTotal>{line['line_total']:.2f}</l:LineTotal></l:Line>" for line in lines)
     return (f"<l:Invoice><l:Id>{inv['id']}</l:Id><l:Number>{inv['number']}</l:Number>"
             f"<l:Customer>{escape(inv['customer']['name'])}</l:Customer><l:Currency>{inv['currency']}</l:Currency>{ls}"
             f"<l:Net>{inv['net']:.2f}</l:Net><l:Vat>{inv['vat']:.2f}</l:Vat><l:Gross>{inv['gross']:.2f}</l:Gross>"
@@ -197,7 +197,7 @@ class InvoiceInput:
 
 def to_t(inv: dict) -> InvoiceT:
     return InvoiceT(id=inv["id"], number=inv["number"], customer=inv["customer"]["name"], currency=inv["currency"],
-                    lines=[LineT(**l) for l in inv["lines"]], net=inv["net"], vat=inv["vat"], gross=inv["gross"],
+                    lines=[LineT(**line) for line in inv["lines"]], net=inv["net"], vat=inv["vat"], gross=inv["gross"],
                     paid=inv["paid"])
 
 
@@ -234,12 +234,12 @@ class Mutation:
             raise ValueError("customer: at least 2 characters")
         if not input.lines:
             raise ValueError("lines: at least one line required")
-        for n, l in enumerate(input.lines):
-            if l.qty < (0 if BUG == "gqlqty0" else 1):
+        for n, line in enumerate(input.lines):
+            if line.qty < (0 if BUG == "gqlqty0" else 1):
                 raise ValueError(f"lines[{n}].qty: must be >= 1")
-            if l.unit_price <= 0:
+            if line.unit_price <= 0:
                 raise ValueError(f"lines[{n}].unitPrice: must be > 0")
-        return to_t(new_invoice(u, input.customer, [vars(l) for l in input.lines], input.currency))
+        return to_t(new_invoice(u, input.customer, [vars(line) for line in input.lines], input.currency))
 
     @strawberry.mutation
     def mark_paid(self, info: Info, id: int, paid: bool = True) -> InvoiceT:

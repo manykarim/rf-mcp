@@ -51,13 +51,28 @@ async def test_the_installed_package_is_served_and_matched(real_bundle, tmp_path
     ]
 
     server = create_server(cfg)
-    assert "robotcode repl = rf_repl" in (server.instructions or "")
+    assert "repl=rf_repl" in (server.instructions or "")
     assert len(server.instructions or "") <= 2500
     async with Client(server, **_LEGACY) as client:
         uris = {str(r.uri) for r in await client.list_resources()}
         assert {"skill://rf-browser/SKILL.md", "skill://rf-robotcode/SKILL.md"} <= uris
         res = await client.call_tool("rf_diagnose", {"error_text": "strict mode violation: x resolved to 2 elements"})
         assert res.structured_content["hints"][0]["skill"] == "skill://rf-browser/references/locators.md"
+
+
+async def test_the_installed_rf_bdd_is_routed(real_bundle, tmp_path: Path) -> None:
+    """rf-bdd-routing 2.4: robotframework-plugins 5.1.0 and newer serve rf-bdd, and the instructions route to it."""
+    (tmp_path / "robot.toml").write_text("", encoding="utf-8")
+    cfg = ServerConfig(execution_mode="server", workspace_root=tmp_path)
+    if "rf-bdd" not in served_skills(resolve_skill_roots(cfg)):
+        pytest.skip("the installed robotframework-plugins has no rf-bdd")
+    server = create_server(cfg)
+    text = server.instructions or ""
+    assert "| Gherkin or Given/When/Then given as input | read skill://rf-bdd/SKILL.md first |" in text
+    assert "Official skills (" in text and "skill://rf-robotcode/SKILL.md" in text
+    assert len(text) <= 2500
+    async with Client(server, **_LEGACY) as client:
+        assert "skill://rf-bdd/SKILL.md" in {str(r.uri) for r in await client.list_resources()}
 
 
 def test_every_builtin_hint_link_resolves(real_bundle) -> None:
