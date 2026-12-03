@@ -153,3 +153,23 @@ def test_doctor_fails_on_the_fallback_and_names_both_remedies(tmp_path: Path) ->
     assert report["ok"] is False and report["environment"]["source"] == "fallback"
     warning = report["environment"]["warning"]
     assert "install uv" in warning and 'uv add --dev "robotcode[all]' in warning
+
+
+def test_doctor_lists_invalid_skill_folders(tmp_path: Path, capsys) -> None:
+    """require-fastmcp-4-2: a skill folder fastmcp rejects is not served, and doctor says why."""
+    skills = tmp_path / ".robotframework" / "skills"
+    (skills / "team_conventions").mkdir(parents=True)
+    (skills / "team_conventions" / "SKILL.md").write_text(
+        "---\nname: team-conventions\ndescription: Team rules.\n---\n\n# Team\n", encoding="utf-8"
+    )
+    report = run_doctor(root=tmp_path, as_json=True)
+    folder = str(skills / "team_conventions")
+    assert [item["folder"] for item in report["invalid_skills"]] == [folder]
+    assert "must match its SKILL.md name" in report["invalid_skills"][0]["reason"]
+    assert not any(s["name"] in ("team_conventions", "team-conventions") for s in report["skills"])
+    capsys.readouterr()
+
+    run_doctor(root=tmp_path)
+    out = capsys.readouterr().out
+    assert "Invalid Skills : not served" in out
+    assert f"{folder}: Skill folder 'team_conventions' must match its SKILL.md name 'team-conventions'" in out

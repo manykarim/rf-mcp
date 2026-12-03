@@ -77,7 +77,7 @@ def own_robotcode_requirements(pin: str | None = None) -> list[str]:
         return []
     subpackages = set()
     for dist in importlib.metadata.distributions():
-        name = (dist.metadata.get("Name") or "").lower().replace("_", "-")
+        name = (dist.name or "").lower().replace("_", "-")
         if name.startswith("robotcode-") and dist.version == pin:
             subpackages.add(f"{name}=={dist.version}")
     return [f"robotcode[all]=={pin}", *sorted(subpackages)]

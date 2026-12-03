@@ -72,25 +72,20 @@ def _default(schema: dict[str, Any], required: bool) -> str:
 _COMMON = ("root", "profile", "target", "shell")
 
 
-def _field(obj: Any, snake: str, camel: str) -> Any:
-    """Read an MCP type field by its MCP SDK v2 name (FastMCP 4) or, before that, its v1 name (FastMCP 3)."""
-    return getattr(obj, snake if snake in type(obj).model_fields else camel)
-
-
 def _annotations(tool: Any) -> str:
     ann = tool.annotations
     if ann is None:
         return ""
     flags = [name for name, value in (
-        ("read-only", _field(ann, "read_only_hint", "readOnlyHint")),
-        ("destructive", _field(ann, "destructive_hint", "destructiveHint")),
-        ("idempotent", _field(ann, "idempotent_hint", "idempotentHint")),
-        ("open world", _field(ann, "open_world_hint", "openWorldHint")),
+        ("read-only", ann.read_only_hint),
+        ("destructive", ann.destructive_hint),
+        ("idempotent", ann.idempotent_hint),
+        ("open world", ann.open_world_hint),
     ) if value]
     return ", ".join(flags) or "none"
 
 
-def render(tools: list[Any], templates: list[Any]) -> str:
+def render(tools: list[Any]) -> str:
     lines = [HEADER, "## Tools", ""]
     rf_tools = [t for t in tools if t.name.startswith("rf_")]
     other = [t for t in tools if not t.name.startswith("rf_")]
@@ -100,7 +95,7 @@ def render(tools: list[Any], templates: list[Any]) -> str:
         lines.append(f"| [`{tool.name}`](#{tool.name}) | {_cell(first.removeprefix('Use when '))} |")
     lines.append("")
     for tool in rf_tools:
-        schema = _field(tool, "input_schema", "inputSchema") or {}
+        schema = tool.input_schema or {}
         props = schema.get("properties", {})
         required = set(schema.get("required", []))
         lines += [f"### `{tool.name}`", "", _cell(tool.description or ""), "",
@@ -117,18 +112,17 @@ def render(tools: list[Any], templates: list[Any]) -> str:
             lines += [f"Common parameters: {', '.join(f'`{n}`' for n in common)}.", ""]
     if other:
         lines += ["## Skill resources", "",
-                  "Skills are served as MCP resources (`skill://<name>/SKILL.md`, with reference files under "
-                  "`skill://<name>/references/...`). Agents that cannot read resources use these two tools:", ""]
+                  "Skills are served as MCP resources: `skill://<name>/SKILL.md` and `skill://<name>/_manifest`, "
+                  "which names the skill's other files. Read those by their URI, for example "
+                  "`skill://<name>/references/...`; listings name only the two. Agents that cannot read resources use "
+                  "these two tools:", ""]
         for tool in other:
             lines.append(f"- `{tool.name}`: {_cell((tool.description or '').splitlines()[0])}")
         lines.append("")
-        if templates:
-            lines += ["Resource templates of the built-in skills: "
-                      + ", ".join(f"`{u}`" for u in sorted(_field(t, "uri_template", "uriTemplate") for t in templates)) + ".", ""]
     return "\n".join(lines).rstrip() + "\n"
 
 
-async def collect() -> tuple[list[Any], list[Any]]:
+async def collect() -> list[Any]:
     from fastmcp.client import Client
 
     from robotmcp.config import ServerConfig
@@ -137,11 +131,11 @@ async def collect() -> tuple[list[Any], list[Any]]:
     with tempfile.TemporaryDirectory() as root:
         cfg = ServerConfig.from_env_and_args(argv=["--mode", "server", "--root", root], env={})
         async with Client(create_server(cfg)) as client:
-            return list(await client.list_tools()), list(await client.list_resource_templates())
+            return list(await client.list_tools())
 
 
 def generate() -> str:
-    return render(*asyncio.run(collect()))
+    return render(asyncio.run(collect()))
 
 
 def main() -> int:

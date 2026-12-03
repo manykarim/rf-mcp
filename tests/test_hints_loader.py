@@ -89,3 +89,16 @@ def test_custom_rules_apply_to_both_kinds_by_default(tmp_path: Path) -> None:
     ctx = HintContext(keyword="x", error_text="CorpAuthExpiredError")
     assert engine.diagnose(ctx, kind="static")[0].id == "good-one"
     assert engine.diagnose(ctx, kind="runtime")[0].id == "good-one"
+
+
+def test_an_unknown_output_kind_skips_the_rule_with_its_name(tmp_path: Path) -> None:
+    hints = tmp_path / "hints.toml"
+    hints.write_text(
+        '[[hints]]\nid = "kinds"\nerror_pattern = "X"\nmessage = "m"\napplies_to = ["runtime", "bogus"]\n\n'
+        '[[hints]]\nid = "static-only"\nerror_pattern = "Y"\nmessage = "m"\napplies_to = "static"\n',
+        encoding="utf-8",
+    )
+    rules, errors = load_custom_rules_with_errors(hints)
+    assert [(r.id, r.applies_to) for r in rules] == [("static-only", ["static"])]
+    assert len(errors) == 1 and "rule 'kinds' skipped" in errors[0]
+    assert "applies_to: 'bogus' is not 'runtime' or 'static'" in errors[0]

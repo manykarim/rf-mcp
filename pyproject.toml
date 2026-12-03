@@ -9,9 +9,9 @@ description = "Robot Framework MCP Server powered by RobotCode CLI and Skills ov
 authors = [{ name = "Many Kasiriha" }]
 license = { text = "Apache-2.0" }
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "fastmcp>=3.0,<5",
+    "fastmcp>=4.2,<5",
     "robotcode[all]>=2.9.0.dev115",
     "pydantic>=2.0.0",
     "tomlkit>=0.12.0",
@@ -74,12 +74,17 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 88
 extend-exclude = ["examples", "test_data"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.mypy]
+files = ["src"]
+python_version = "3.11"
+warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

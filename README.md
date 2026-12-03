@@ -60,7 +60,7 @@ It empowers coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravi
 
 ## Installation & Quick Start
 
-rf-mcp needs Python 3.10+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
+rf-mcp needs Python 3.11+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
 `robotcode[all]>=2.9.0.dev115` (currently a pre-release) in your project's own environment, so it sees the libraries
 and `robot.toml` your tests use. Older uv versions (0.9 is confirmed) refuse robotcode's pre-release sub-packages
 during the install unless `--prerelease=allow` is passed.
@@ -149,6 +149,8 @@ See [docs/DOCKER.md](docs/DOCKER.md) for the VNC image and for building with oth
 
 ### 1. Project Skills (`<workspace>/.robotframework/skills/`)
 Create `<workspace>/.robotframework/skills/<skill-name>/SKILL.md` to teach connected agents your project's custom libraries, page object patterns, and naming rules. `rf-mcp` automatically discovers and hot-reloads it at `skill://<skill-name>/SKILL.md`.
+
+The folder must be a valid [Agent Skill](https://agentskills.io/specification). Its `SKILL.md` frontmatter is YAML with a `description` and a `name` equal to the folder name, so quote a description that contains `: `. An invalid folder is not served; the other skills still are, and a skill of the same name from the next layer takes its place. `rf-mcp doctor` lists invalid folders and why. `list_resources` names each skill's `SKILL.md` and `_manifest`; the manifest names the skill's other files, which read by their URI.
 
 ### 2. Custom Error Recovery Hints (`<workspace>/.robotframework/hints.toml`)
 Define project-specific error recovery hints in `.robotframework/hints.toml`:

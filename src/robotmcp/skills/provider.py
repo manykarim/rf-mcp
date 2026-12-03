@@ -1,8 +1,11 @@
-"""Skills over MCP provider (`SkillsDirectoryProvider` + SEP-2640 + `ResourcesAsTools`)."""
+"""Skills over MCP provider (fastmcp's skills API + SEP-2640 + `ResourcesAsTools`)."""
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -13,17 +16,17 @@ from fastmcp.server.dependencies import get_context
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.server.providers import Provider
 from fastmcp.server.transforms import ResourcesAsTools
+from fastmcp.skills import Skill
+from fastmcp.skills.provider import SkillCatalogProvider
 from fastmcp.utilities.versions import VersionSpec
-
-try:  # fastmcp moved the provider; the old path warns with FastMCPDeprecationWarning
-    from fastmcp.skills.provider import SkillsDirectoryProvider
-except ImportError:  # pragma: no cover - depends on the installed fastmcp
-    from fastmcp.server.providers.skills import SkillsDirectoryProvider
+from pydantic import ValidationError
 
 from robotmcp.client_roots import ClientRoots
 from robotmcp.config import ServerConfig
 from robotmcp.skills.official import load_official_skills
 from robotmcp.telemetry import record_skill_read
+
+logger = logging.getLogger(__name__)
 
 BUILTIN_SKILLS_ROOT = Path(__file__).resolve().parent / "builtin"
 
@@ -111,65 +114,64 @@ def resolve_skill_roots(
     return roots
 
 
-def served_skills(roots: Sequence[Path]) -> dict[str, Path]:
-    """Map each served skill name to its folder, the first root winning, as `SkillsDirectoryProvider` serves them."""
-    served: dict[str, Path] = {}
-    for root in roots:
-        if root.is_dir():
-            for skill_dir in sorted(root.iterdir()):
-                if (skill_dir / "SKILL.md").is_file():
-                    served.setdefault(skill_dir.name, skill_dir)
-    return served
+@dataclass
+class SkillScan:
+    """The skills a set of layered roots serves, and the folders left out as invalid."""
+
+    skills: dict[str, Skill] = field(default_factory=dict)
+    folders: dict[str, Path] = field(default_factory=dict)
+    invalid: list[tuple[Path, str]] = field(default_factory=list)
 
 
-def _parse_frontmatter(md_text: str, default_name: str) -> tuple[str, str]:
-    """Extract (name, description) from YAML frontmatter of a SKILL.md file."""
-    name = default_name
-    description = "Robot Framework skill"
-    m = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*\r?\n", md_text, re.DOTALL)
-    if not m:
-        return name, description
-    frontmatter = m.group(1)
-    name_match = re.search(r"^name:\s*(.+)$", frontmatter, re.MULTILINE)
-    if name_match:
-        name = name_match.group(1).strip().strip("'\"")
-    desc_match = re.search(r"^description:\s*(.+)$", frontmatter, re.MULTILINE)
-    if desc_match:
-        description = desc_match.group(1).strip().strip("'\"")
-    return name, description
+def scan_skills(roots: Sequence[Path]) -> SkillScan:
+    """Load every skill folder (a direct subfolder with a `SKILL.md`) of `roots`, the first valid one per name winning.
 
-
-def discover_skill_summaries(roots: Sequence[Path]) -> list[dict[str, str]]:
-    """Return deduplicated metadata summaries for all `*/SKILL.md` across `roots`."""
-    summaries: list[dict[str, str]] = []
-    seen_names: set[str] = set()
+    A folder that is not a valid Agent Skill (no `description`, a `name` other than the folder's, symlinks, too many
+    or too large files) is left out with the reason, and the same name from a later root is served instead.
+    """
+    scan = SkillScan()
     for root in roots:
         if not root.is_dir():
             continue
-        for skill_dir in sorted(root.iterdir()):
-            if not skill_dir.is_dir():
+        for folder in sorted(root.iterdir()):
+            if folder.name.startswith(".") or folder.name in scan.skills or not (folder / "SKILL.md").is_file():
                 continue
-            skill_md = skill_dir / "SKILL.md"
-            if not skill_md.is_file():
-                continue
-            folder_name = skill_dir.name
-            if folder_name in seen_names:
-                continue
-            seen_names.add(folder_name)
             try:
-                content = skill_md.read_text(encoding="utf-8")
-            except OSError:
+                skill = Skill.from_directory(folder)
+            except (OSError, ValueError) as exc:
+                scan.invalid.append((folder, _invalid_reason(exc)))
                 continue
-            _, desc = _parse_frontmatter(content, folder_name)
-            summaries.append(
-                {
-                    "name": folder_name,
-                    "uri": f"skill://{folder_name}/SKILL.md",
-                    "description": desc,
-                    "path": str(skill_dir.resolve()),
-                }
-            )
-    return summaries
+            scan.skills[folder.name] = skill
+            scan.folders[folder.name] = folder
+    return scan
+
+
+def _invalid_reason(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        error = exc.errors()[0]
+        where = ".".join(str(part) for part in error.get("loc", ()))
+        message = str(error.get("msg", "")).removeprefix("Value error, ")
+        return f"{where}: {message}" if where else message
+    return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+
+
+def served_skills(roots: Sequence[Path]) -> dict[str, Path]:
+    """Map each served skill name to its folder, the first valid one winning, as the skills provider serves them."""
+    return scan_skills(roots).folders
+
+
+def discover_skill_summaries(roots: Sequence[Path]) -> list[dict[str, str]]:
+    """Return name, URI, one-line description and folder of every skill `roots` serve."""
+    scan = scan_skills(roots)
+    return [
+        {
+            "name": name,
+            "uri": f"skill://{name}/SKILL.md",
+            "description": " ".join(skill.description.split()),
+            "path": str(scan.folders[name].resolve()),
+        }
+        for name, skill in scan.skills.items()
+    ]
 
 
 _ROUTING = """\
@@ -306,19 +308,51 @@ class SkillReadMetrics(Middleware):
         return await call_next(context)
 
 
+_WARNED: set[Path] = set()
+
+
+def _warn_invalid(invalid: Sequence[tuple[Path, str]]) -> None:
+    """Log each invalid skill folder once per process, not on every request."""
+    for folder, reason in invalid:
+        if folder not in _WARNED:
+            _WARNED.add(folder)
+            logger.warning("Skill folder %s is not served: %s (rf-mcp doctor lists invalid skills)", folder, reason)
+
+
+class LayeredSkills(SkillCatalogProvider):
+    """The valid skills of layered roots, rescanned on every request so edited skills show up at once."""
+
+    def __init__(self, roots: Sequence[Path]) -> None:
+        self._roots = tuple(roots)
+        super().__init__(self._scan())
+
+    def _scan(self) -> dict[str, Skill]:
+        scan = scan_skills(self._roots)
+        _warn_invalid(scan.invalid)
+        return scan.skills
+
+    async def load_skills(self) -> dict[str, Skill]:
+        return await asyncio.to_thread(self._scan)
+
+
+def _listed(resource: Resource) -> bool:
+    return str(resource.uri).endswith(("/SKILL.md", "/_manifest"))
+
+
 class ProjectSkillsProvider(Provider):
     """Serve skills for the project roots of each request, so project skills follow the client's workspace.
 
     The roots follow the tool-call rules: the pinned root, else the client's MCP roots in server mode (all of
-    them, in the client's order), else the startup root. Each distinct folder list gets its own
-    `SkillsDirectoryProvider`, whose first-name-wins rule keeps project > `--skills-dir` > built-in.
+    them, in the client's order), else the startup root. Each distinct folder list gets its own `LayeredSkills`,
+    whose first-valid-name-wins rule keeps project > `--skills-dir` > official > built-in. Listings name each
+    skill's `SKILL.md` and `_manifest` only; the `_manifest` names the other files, which read by their URI.
     """
 
     def __init__(self, config: ServerConfig, client_roots: ClientRoots | None = None) -> None:
         super().__init__()
         self._config = config
         self._client_roots = client_roots
-        self._providers: dict[tuple[Path, ...], SkillsDirectoryProvider] = {}
+        self._providers: dict[tuple[Path, ...], LayeredSkills] = {}
 
     async def _project_roots(self) -> list[Path]:
         cfg = self._config
@@ -335,30 +369,28 @@ class ProjectSkillsProvider(Provider):
                     return roots
         return [cfg.startup_root()[0]]
 
-    async def _current(self) -> SkillsDirectoryProvider | None:
+    async def _current(self) -> LayeredSkills | None:
         roots = tuple(resolve_skill_roots(self._config, project_roots=await self._project_roots()))
         if not roots:
             return None
         provider = self._providers.get(roots)
         if provider is None:
-            provider = self._providers[roots] = SkillsDirectoryProvider(roots=list(roots), reload=True)
+            provider = self._providers[roots] = LayeredSkills(roots)
         return provider
 
     async def _list_resources(self) -> Sequence[Resource]:
         provider = await self._current()
-        return await provider.list_resources() if provider else []
+        return [r for r in await provider.list_resources() if _listed(r)] if provider else []
 
     async def _get_resource(self, uri: str, version: VersionSpec | None = None) -> Resource | None:
         provider = await self._current()
         return await provider.get_resource(uri, version) if provider else None
 
     async def _list_resource_templates(self) -> Sequence[ResourceTemplate]:
-        provider = await self._current()
-        return await provider.list_resource_templates() if provider else []
+        return []  # every skill file is a concrete resource
 
     async def _get_resource_template(self, uri: str, version: VersionSpec | None = None) -> ResourceTemplate | None:
-        provider = await self._current()
-        return await provider.get_resource_template(uri, version) if provider else None
+        return None
 
 
 def mount_skills_provider(

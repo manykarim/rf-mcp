@@ -213,9 +213,7 @@ Common parameters: `root`.
 
 ## Skill resources
 
-Skills are served as MCP resources (`skill://<name>/SKILL.md`, with reference files under `skill://<name>/references/...`). Agents that cannot read resources use these two tools:
+Skills are served as MCP resources: `skill://<name>/SKILL.md` and `skill://<name>/_manifest`, which names the skill's other files. Read those by their URI, for example `skill://<name>/references/...`; listings name only the two. Agents that cannot read resources use these two tools:
 
 - `list_resources`: List all available resources and resource templates.
 - `read_resource`: Read a resource by its URI.
-
-Resource templates of the built-in skills: `skill://rf-locators/{path*}`, `skill://rf-requests/{path*}`, `skill://rf-robotcode/{path*}`.

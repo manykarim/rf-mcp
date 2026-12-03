@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
+from typing import cast, get_args
 
 import tomlkit
 from tomlkit.exceptions import ParseError
 
-from robotmcp.hints.engine import HintRule
+from robotmcp.hints.engine import HintRule, HintTarget
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,10 @@ def _build_rule(item: dict, idx: int) -> HintRule | None:
     applies_raw = item.get("applies_to") or ["runtime", "static"]
     if isinstance(applies_raw, str):
         applies_raw = [applies_raw]
+    applies = [str(a) for a in applies_raw]
+    unknown = [a for a in applies if a not in get_args(HintTarget)]
+    if unknown:
+        raise ValueError(f"applies_to: {unknown[0]!r} is not 'runtime' or 'static'")
     return HintRule(
         id=rule_id,
         title=title,
@@ -63,7 +68,7 @@ def _build_rule(item: dict, idx: int) -> HintRule | None:
         message=" ".join(msg_parts).strip(),
         fix_examples=[str(x) for x in fix_raw] if isinstance(fix_raw, list) else [],
         relevance=int(item.get("relevance") or item.get("priority") or 90),
-        applies_to=[str(a) for a in applies_raw],
+        applies_to=cast("list[HintTarget]", applies),
         library_pattern=str(item["library_pattern"]) if item.get("library_pattern") else None,
         skills=skills,
     )

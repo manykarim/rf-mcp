@@ -1,4 +1,4 @@
-"""FastMCP 3.x server wiring the 8 `rf_*` tools, Skills over MCP, HintEngine, and OpenTelemetry."""
+"""FastMCP 4 server wiring the 8 `rf_*` tools, Skills over MCP, HintEngine, and OpenTelemetry."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from robotmcp.client_roots import ClientRoots
-from robotmcp.args import ArgumentAliases, PlainOptionalSchemas, Shell, StrDict, StrList, Target, tolerant_literal
+from robotmcp.args import ArgumentAliases, PlainOptionalSchemas, CaseInsensitive, Shell, StrDict, StrList, Target
 from robotmcp.config import ServerConfig
 from robotmcp.hints import HintContext, HintEngine
 from robotmcp.runner import (
@@ -53,14 +53,14 @@ TimeoutSeconds = Annotated[int | None, Field(description="Seconds to wait for th
 IdleTimeout = Annotated[int | None, Field(description="Minutes of inactivity after which the session ends itself.")]
 SessionId = Annotated[str | None, Field(description="Session id returned by action='start'.")]
 StopScope = Annotated[
-    tolerant_literal(Literal["id", "project", "all"]),
+    Annotated[Literal["id", "project", "all"], CaseInsensitive()],
     Field(description="For action='stop': this session ('id'), all sessions of the project, or all."),
 ]
 
-READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
-WRITES_FILES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
-RUNS_TESTS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
-MAY_OVERWRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+WRITES_FILES = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+RUNS_TESTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+MAY_OVERWRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
 
 _RESULT_FILE_SUFFIXES = (".xml", ".json")
 
@@ -143,7 +143,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY)
     def rf_discover(
         action: Annotated[
-            tolerant_literal(DiscoverToolAction),
+            Annotated[DiscoverToolAction, CaseInsensitive()],
             Field(description="What to list: tests, tasks, suites, tags (tag -> tests), files, metadata, info, all, config, profiles, profile_show; read = the text of several project files (paths/globs) in one call."),
         ] = "tests",
         search: Annotated[str | None, Field(description="Only items whose name, doc or tags contain this text.")] = None,
@@ -259,7 +259,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY)
     def rf_doc(
         action: Annotated[
-            tolerant_literal(DocAction),
+            Annotated[DocAction, CaseInsensitive()],
             Field(description="keywords: list matching keywords; keyword: one keyword's signature and doc; lib: library overview."),
         ] = "keywords",
         library: Annotated[str | None, Field(description="Library name (Browser, Collections) or a .resource/.py path.")] = None,
@@ -373,7 +373,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY)
     def rf_results(
         action: Annotated[
-            tolerant_literal(ResultsAction),
+            Annotated[ResultsAction, CaseInsensitive()],
             Field(description="summary, show (test list), log (keyword log), stats, diff (against baseline), merge (rebot --merge)."),
         ] = "summary",
         failed_only: Annotated[bool, Field(description="Only failed tests.")] = False,
@@ -463,7 +463,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
     @mcp.tool(annotations=MAY_OVERWRITE)
     def rf_repl(
         action: Annotated[
-            tolerant_literal(ReplAction),
+            Annotated[ReplAction, CaseInsensitive()],
             Field(description="start, send, wait, status, result, interrupt, list, save, stop. Edited libraries and resources load after stop and a new start."),
         ] = "start",
         session_id: SessionId = None,
@@ -531,7 +531,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
     @mcp.tool(annotations=RUNS_TESTS)
     def rf_debug(
         action: Annotated[
-            tolerant_literal(DebugAction),
+            Annotated[DebugAction, CaseInsensitive()],
             Field(description="start, send, wait, status, result, interrupt, list, stop. Edited libraries and resources load after stop and a new start."),
         ] = "start",
         session_id: SessionId = None,

@@ -474,7 +474,7 @@ class SessionRunner:
         if mode == "client":
             effective_shell = shell or self.config.default_shell
             if fallback_command:
-                instruction = (
+                client_instruction = (
                     "Run `shell_command` locally to drive the `robotcode session`. Only if your shell kills "
                     "background processes between commands (the next call says `No session '<id>' is open`), run "
                     "`fallback_command` once instead: it is a one-shot run that prints the stop location, source and "
@@ -482,7 +482,7 @@ class SessionRunner:
                     "processes or otherwise escape the sandbox to keep a session alive."
                 )
             else:
-                instruction = (
+                client_instruction = (
                     "Run `shell_command` locally to drive the `robotcode session`. A REPL session needs a shell "
                     "that keeps background processes alive between commands; if `send` says `No session '<id>' is "
                     "open`, write the steps into a `.robot` file and use `rf_run` instead. "
@@ -497,7 +497,7 @@ class SessionRunner:
                 shell_command=format_cli_command(cmd_list, shell=effective_shell),
                 fallback_command=fallback_command,
                 one_shot=True if fallback_command else None,
-                instruction=instruction,
+                instruction=client_instruction,
             )
 
         resolved_root = self.config.resolve_root(root)
@@ -675,8 +675,10 @@ class SessionRunner:
         if action == "send" and statement and "\n" in statement.strip():
             parts = split_debug_batch(statement, repl=True)
             if len(parts) > 1:
-                kw = dict(session_id=session_id, timeout_seconds=timeout_seconds, idle_timeout_minutes=idle_timeout_minutes,
-                          root=root, profile=profile, mode_override=mode_override, shell=shell)
+                kw: dict[str, Any] = dict(
+                    session_id=session_id, timeout_seconds=timeout_seconds, idle_timeout_minutes=idle_timeout_minutes,
+                    root=root, profile=profile, mode_override=mode_override, shell=shell,
+                )
                 res = self._send_batch(parts, lambda part: self.run_repl("send", statement=part, **kw))
                 return self._batching_nudge(res, statement)
         args = self.build_repl_args(
@@ -743,10 +745,12 @@ class SessionRunner:
         if action == "send" and command and "\n" in command.strip():
             parts = split_debug_batch(command)
             if len(parts) > 1:
-                kw = dict(session_id=session_id, timeout_seconds=timeout_seconds, idle_timeout_minutes=idle_timeout_minutes,
-                          root=root, profile=profile, mode_override=mode_override, shell=shell)
+                kw: dict[str, Any] = dict(
+                    session_id=session_id, timeout_seconds=timeout_seconds, idle_timeout_minutes=idle_timeout_minutes,
+                    root=root, profile=profile, mode_override=mode_override, shell=shell,
+                )
                 return self._send_batch(parts, lambda part: self.run_debug("send", command=part, **kw))
-        run_options = dict(
+        run_options: dict[str, Any] = dict(
             by_longname=by_longname,
             include_tags=include_tags,
             exclude_tags=exclude_tags,

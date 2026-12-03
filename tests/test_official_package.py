@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import json
 import os
 import sys
 from pathlib import Path
@@ -72,7 +73,12 @@ async def test_the_installed_rf_bdd_is_routed(real_bundle, tmp_path: Path) -> No
     assert "Official skills (" in text and "skill://rf-robotcode/SKILL.md" in text
     assert len(text) <= 2500
     async with Client(server, **_LEGACY) as client:
-        assert "skill://rf-bdd/SKILL.md" in {str(r.uri) for r in await client.list_resources()}
+        uris = {str(r.uri) for r in await client.list_resources()}
+        # require-fastmcp-4-2: SKILL.md and _manifest only; the references and examples read by their URI
+        assert {u for u in uris if u.startswith("skill://rf-bdd/")} == {"skill://rf-bdd/SKILL.md", "skill://rf-bdd/_manifest"}
+        manifest = "".join(getattr(c, "text", "") for c in await client.read_resource("skill://rf-bdd/_manifest"))
+        ref = next(f["path"] for f in json.loads(manifest)["files"] if f["path"].startswith("references/"))
+        assert (await client.read_resource(f"skill://rf-bdd/{ref}"))[0].text
 
 
 def test_every_builtin_hint_link_resolves(real_bundle) -> None:
@@ -91,7 +97,6 @@ async def test_live_update_skills_then_serve_the_snapshot(
     real_bundle, ref: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     """official-skills-source 6.1: `update-skills --ref <ref>` against GitHub, then a server on that channel."""
-    import json
     import time
 
     from robotmcp.entry import main

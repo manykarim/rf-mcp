@@ -5,7 +5,7 @@ This guide installs rf-mcp, connects a coding agent and walks through a first se
 
 ## 1. Install
 
-rf-mcp needs Python 3.10+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
+rf-mcp needs Python 3.11+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
 `robotcode[all]>=2.9.0.dev115` (currently a pre-release) in each project's own environment, so robotcode sees the
 same libraries and `robot.toml` as your tests. Older uv versions (0.9 is confirmed) refuse robotcode's pre-release
 sub-packages during the install unless `--prerelease=allow` is passed. Pick one of two setups.
@@ -41,7 +41,7 @@ rf-mcp doctor
 
 ```text
 === rf-mcp doctor ===
-Install        : global (rf-mcp 2.0.0, Python 3.10.22)
+Install        : global (rf-mcp 2.0.0, Python 3.12.10)
 Project Root   : /home/dev/shop (found by robot.toml)
 Environment    : venv /home/dev/shop/.venv/bin/python (Python 3.12.3)
 RobotCode      : robotcode 2.9.0-dev.186 added by uv, ready in 1.3 s (OK)

@@ -20,7 +20,7 @@ Documentation for 0.36 and earlier is at the [`v0.36.0` tag](https://github.com/
 - **Onboarding**: `rf-mcp doctor`, `rf-mcp init --agent <agent>` and `rf-mcp sync-skills`.
 - **Docker**: both images serve MCP at `http://<host>:8000/mcp` with the project mounted at `/workspace`; see
   [DOCKER.md](DOCKER.md).
-- **Python**: 3.10 to 3.12 are tested.
+- **Python**: 3.11 to 3.12 are tested.
 
 ## Removed
 

@@ -7,7 +7,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Iterable, Literal, Sequence
 
 from pydantic import BaseModel, Field
 
@@ -91,7 +91,9 @@ def configured_output_dir(root: Path, profile: str | None = None) -> Path | None
     config = _load_project_config(root)
     names = profile.split(",") if profile else config.get("default-profiles") or []
     output_dir = config.get("output-dir")
-    profiles = config.get("profiles") if isinstance(config.get("profiles"), dict) else {}
+    profiles = config.get("profiles")
+    if not isinstance(profiles, dict):
+        profiles = {}
     for name in [names] if isinstance(names, str) else names:
         override = profiles.get(str(name).strip())
         if isinstance(override, dict) and "output-dir" in override:
@@ -253,6 +255,7 @@ def _json_size(value: Any) -> int:
 
 def _longest_list(value: Any, path: str = "") -> tuple[str, list | None]:
     best: tuple[str, list | None] = ("", None)
+    children: Iterable[tuple[Any, Any]]
     if isinstance(value, list):
         best = (path or "data", value)
         children = enumerate(value)
@@ -877,13 +880,13 @@ class CliRunner:
 
     def _truncate(self, result: CommandResult) -> None:
         limit = self.config.max_output_chars
-        notes = []
+        notes: list[str | None] = []
         if result.stdout:
             result.stdout, note = truncate_text(result.stdout, limit)
             notes.append(note)
         if result.data is not None:
             result.data, note = truncate_data(result.data, limit)
             notes.append(note)
-        notes = [n for n in notes if n]
-        if notes:
-            result.truncated = " ".join(notes)
+        cuts = [n for n in notes if n]
+        if cuts:
+            result.truncated = " ".join(cuts)
