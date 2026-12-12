@@ -123,7 +123,7 @@ In `server` mode the system SHALL choose the environment that runs `robotcode` f
 - **THEN** that environment's `robotcode` runs the call
 
 ### Requirement: The project's own robotcode is used when supported
-When the chosen project environment is not rf-mcp's own and contains `robotcode` at or above rf-mcp's minimum version with the `session` subcommands, the system SHALL run that `robotcode` directly. Otherwise it SHALL layer the `robotcode[all]` version rf-mcp itself runs onto the project interpreter with `uv run --no-project --python <interpreter> --with`, so that the project's libraries stay importable.
+When the chosen project environment is not rf-mcp's own and contains `robotcode` at or above rf-mcp's minimum version (2.9.0.dev230) with the `session` subcommands, the system SHALL run that `robotcode` directly. Otherwise it SHALL layer the `robotcode[all]` version rf-mcp itself runs onto the project interpreter with `uv run --no-project --python <interpreter> --with`, so that the project's libraries stay importable.
 
 #### Scenario: Project venv without robotcode
 - **WHEN** a global rf-mcp receives `rf_analyze` for a root whose `.venv` holds Robot Framework and RequestsLibrary but no `robotcode`
@@ -136,6 +136,10 @@ When the chosen project environment is not rf-mcp's own and contains `robotcode`
 #### Scenario: Project has a supported robotcode
 - **WHEN** a global rf-mcp receives a call for a root whose `.venv` holds a supported `robotcode`
 - **THEN** that `robotcode` runs the call without uv
+
+#### Scenario: Project robotcode below the minimum pre-release
+- **WHEN** a global rf-mcp receives a call for a root whose `.venv` holds `robotcode` 2.9.0.dev229 with the `session` subcommands
+- **THEN** the call runs rf-mcp's pinned robotcode on the project interpreter, and `rf-mcp doctor` for that root names robotcode 2.9.0.dev229 as found and rf-mcp's robotcode as layered onto it
 
 ### Requirement: Layering requires uv
 The system SHALL layer robotcode onto a project interpreter only when the `uv` executable is available. Without uv it SHALL continue with the next steps of the environment resolution, and when it falls back to rf-mcp's own robotcode it SHALL say that uv or a robotcode in the project environment is needed for the project's libraries.
@@ -157,3 +161,14 @@ REPL and debug sessions SHALL work when robotcode is layered onto a project inte
 #### Scenario: REPL across separate calls
 - **WHEN** a global rf-mcp starts `rf_repl` for a root whose `.venv` holds RequestsLibrary but no robotcode, then sends `Import Library    RequestsLibrary` and `${r}=    Evaluate    6*7`, then stops the session
 - **THEN** both sends pass, the second reports `${r} = 42`, and no session for that root remains open
+
+### Requirement: One minimum robotcode version
+rf-mcp's package requirement, the check that decides whether a project's robotcode is used, `rf-mcp doctor` and the install hints SHALL name the same minimum robotcode version.
+
+#### Scenario: Doctor checks the same minimum
+- **WHEN** a user runs `rf-mcp doctor` and the robotcode it checks is 2.9.0.dev229 with every subcommand rf-mcp calls
+- **THEN** doctor reports that robotcode does not meet the minimum version and names 2.9.0.dev230
+
+#### Scenario: Install hint names the minimum
+- **WHEN** rf-mcp cannot start robotcode for a root and returns its install hint
+- **THEN** the hint asks for `robotcode[all]>=2.9.0.dev230`

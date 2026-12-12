@@ -162,24 +162,6 @@ Order Total Fails
     assert sentinel_output.read_text(encoding="utf-8") == "<robot>recorded-run-sentinel</robot>"
 
 
-def test_configured_output_dir_follows_the_profile(tmp_path: Path) -> None:
-    from robotmcp.runner.cli_runner import configured_output_dir
-
-    assert configured_output_dir(tmp_path) is None
-    (tmp_path / "robot.toml").write_text(
-        'output-dir = "results"\n[profiles.ci]\noutput-dir = "ci-out"\n[profiles.fast]\nmode = "x"\n', encoding="utf-8"
-    )
-    assert configured_output_dir(tmp_path) == tmp_path / "results"
-    assert configured_output_dir(tmp_path, "ci") == tmp_path / "ci-out"
-    assert configured_output_dir(tmp_path, "fast") == tmp_path / "results"
-    (tmp_path / "robot.toml").write_text(
-        'default-profiles = ["ci"]\noutput-dir = "results"\n[profiles.ci]\noutput-dir = "ci-out"\n', encoding="utf-8"
-    )
-    assert configured_output_dir(tmp_path) == tmp_path / "ci-out"
-    (tmp_path / "robot.toml").write_text('output-dir = { expr = "\'out\'" }\n', encoding="utf-8")
-    assert configured_output_dir(tmp_path) is None
-
-
 def test_session_start_creates_the_output_dir_in_server_mode(tmp_path: Path, monkeypatch) -> None:
     """Browser's `New Browser` writes playwright-log.txt to ${OUTPUT DIR}; a fresh project has no results/ yet."""
     (tmp_path / "robot.toml").write_text('output-dir = "results"\n[profiles.ci]\noutput-dir = "ci-out"\n', encoding="utf-8")

@@ -71,8 +71,8 @@ jobs:
 
   installability:
     # Installs the built wheel as a THIRD-PARTY dependency with DEFAULT resolver
-    # settings. Every other job installs rf-mcp from uv.lock, where the project's own
-    # `prerelease = "allow"` hides an unresolvable pin (robotcode is a dev release).
+    # settings. Every other job installs rf-mcp from uv.lock, which would hide a
+    # requirement that a consumer cannot resolve (robotcode is a dev release).
     # Do not "simplify" this to `uv pip install -e .`.
     name: Installability (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

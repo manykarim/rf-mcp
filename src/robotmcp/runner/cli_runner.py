@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import sys
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Literal, Sequence
 
 from pydantic import BaseModel, Field
-
-import tomlkit
 
 from robotmcp.config import ResolvedMode, ServerConfig, ShellKind
 from robotmcp.hints import Hint, HintContext, HintEngine
@@ -22,6 +22,8 @@ from robotmcp.runner.environment import (
 )
 from robotmcp.runner.process import run_process
 from robotmcp.runner.shell_escape import build_agent_env, format_cli_command
+
+logger = logging.getLogger(__name__)
 
 DiscoverAction = Literal[
     "tests",
@@ -39,9 +41,6 @@ DiscoverAction = Literal[
 ResultsAction = Literal["summary", "show", "log", "stats", "diff", "merge"]
 DocAction = Literal["lib", "keywords", "keyword"]
 
-ROBOTCODE_INSTALL_HINT = 'uv add --dev "robotcode[all]>=2.9.0.dev115"'
-
-
 def resolve_robotcode_executable() -> list[str]:
     """Resolve the robotcode CLI executable in the current environment."""
     which_rc = shutil.which("robotcode")
@@ -55,55 +54,54 @@ def resolve_robotcode_executable() -> list[str]:
     return ["robotcode"]
 
 
-def _load_project_config(root: Path) -> dict[str, Any]:
-    """Return the robotcode settings of robot.toml / .robot.toml / pyproject.toml in `root`."""
-    for name in ("robot.toml", ".robot.toml"):
-        cfg_file = root / name
-        if cfg_file.is_file():
-            try:
-                return dict(tomlkit.parse(cfg_file.read_text(encoding="utf-8")).unwrap())
-            except Exception:
-                return {}
-    pyproject = root / "pyproject.toml"
-    if pyproject.is_file():
+CONFIG_FILES = ("pyproject.toml", "robot.toml", ".robot.toml")
+SETTINGS_TIMEOUT_SECONDS = 30
+
+
+def _text(value: Any) -> str | None:
+    """A non-empty string, else None: robotcode prints a setting it could not evaluate as `{"expr": ...}`."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
+@dataclass(frozen=True)
+class ProjectSettings:
+    """The settings robotcode resolves for a root and profile (`robotcode profiles show`) that rf-mcp uses itself."""
+
+    paths: tuple[str, ...] = ()
+    output_dir: str | None = None
+    rebot_output_dir: str | None = None
+
+    @classmethod
+    def from_profile(cls, data: dict[str, Any]) -> ProjectSettings:
+        paths = data.get("paths")
+        items = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
+        rebot = data.get("rebot")
+        return cls(
+            paths=tuple(p for p in items if _text(p)),
+            output_dir=_text(data.get("output-dir")),
+            rebot_output_dir=_text(rebot.get("output-dir")) if isinstance(rebot, dict) else None,
+        )
+
+    def output_folder(self, root: Path) -> Path | None:
+        """The output folder of a run or session in `root` (an absolute `output-dir` stays as it is)."""
+        return root / self.output_dir if self.output_dir else None
+
+    def merge_output(self) -> str:
+        """Root-relative default for `rebot --merge`, which runs with `--outputdir .`; `[rebot]` wins, as in robotcode."""
+        folder = self.rebot_output_dir or self.output_dir
+        return (PurePosixPath(folder.replace("\\", "/")) / "merged.xml").as_posix() if folder else "merged.xml"
+
+
+def _config_stamp(root: Path) -> tuple[tuple[int, int] | None, ...]:
+    """Size and modification time of each robotcode config file in `root`, None when missing."""
+    stamps: list[tuple[int, int] | None] = []
+    for name in CONFIG_FILES:
         try:
-            doc = tomlkit.parse(pyproject.read_text(encoding="utf-8")).unwrap()
-            rc_cfg = doc.get("tool", {}).get("robotcode", {})
-            return rc_cfg if isinstance(rc_cfg, dict) else {}
-        except Exception:
-            return {}
-    return {}
-
-
-def configured_paths(root: Path) -> list[str]:
-    """Return the `paths` configured for robotcode in `root` (empty when none)."""
-    paths = _load_project_config(root).get("paths") or []
-    if isinstance(paths, str):
-        return [paths]
-    return [str(p) for p in paths]
-
-
-def configured_output_dir(root: Path, profile: str | None = None) -> Path | None:
-    """Return the `output-dir` configured for robotcode in `root`, with the profile's (or default profiles') override.
-
-    Only plain strings count; a missing or computed (`{ expr = ... }`) value gives None.
-    """
-    config = _load_project_config(root)
-    names = profile.split(",") if profile else config.get("default-profiles") or []
-    output_dir = config.get("output-dir")
-    profiles = config.get("profiles")
-    if not isinstance(profiles, dict):
-        profiles = {}
-    for name in [names] if isinstance(names, str) else names:
-        override = profiles.get(str(name).strip())
-        if isinstance(override, dict) and "output-dir" in override:
-            output_dir = override["output-dir"]
-    return root / output_dir if isinstance(output_dir, str) and output_dir.strip() else None
-
-
-def _has_configured_paths(root: Path) -> bool:
-    """Return True if robot.toml, .robot.toml, or pyproject.toml in `root` defines robotcode `paths`."""
-    return bool(configured_paths(root))
+            stat = (root / name).stat()
+            stamps.append((stat.st_size, stat.st_mtime_ns))
+        except OSError:
+            stamps.append(None)
+    return tuple(stamps)
 
 
 def _longname_flag(ln: str) -> str:
@@ -401,6 +399,7 @@ class CliRunner:
             hints_file=config.resolve_hints_file()
         )
         self.environments = environments or EnvironmentResolver()
+        self._settings: dict[tuple[Any, ...], ProjectSettings] = {}
 
     def robotcode_command(self, cmd: Sequence[str], root: Path) -> tuple[list[str], ProjectEnvironment]:
         """Replace a leading `robotcode` with the command of the environment resolved for `root`."""
@@ -410,24 +409,52 @@ class CliRunner:
             exec_cmd = list(env.command_prefix) + exec_cmd[1:]
         return exec_cmd, env
 
+    def project_settings(self, root: str | Path | None = None, profile: str | None = None) -> ProjectSettings | None:
+        """What robotcode resolves for `root` and the profile (`profiles show`), or None when it can't say.
+
+        Runs in the root's environment and working directory, as the call would (`expr` values may use the working
+        directory). Kept until a config file in the root changes; a failure is not kept, so the next call tries again.
+        """
+        resolved_root = self.config.resolve_root(root)
+        args = self.build_global_args(root=resolved_root, profile=profile, json_format=True, mode="server")
+        cmd, env = self.robotcode_command([*args, "profiles", "show"], resolved_root)
+        effective_profile = profile if profile is not None else self.config.profile
+        key = (str(resolved_root), effective_profile or "", tuple(env.command_prefix), _config_stamp(resolved_root))
+        if key in self._settings:
+            return self._settings[key]
+        outcome = run_process(
+            cmd, cwd=str(resolved_root), env=build_agent_env(), timeout_seconds=SETTINGS_TIMEOUT_SECONDS
+        )
+        data: Any = None
+        if outcome.status == "ok" and outcome.returncode == 0:
+            try:
+                data = json.loads(outcome.stdout.lstrip("﻿"))
+            except ValueError:
+                data = None
+        if not isinstance(data, dict):
+            logger.info(
+                "robotcode could not report the settings of %s (%s, exit %s): %s",
+                resolved_root, outcome.status, outcome.returncode, (outcome.error or outcome.stderr or outcome.stdout)[-300:],
+            )
+            return None
+        self._settings[key] = settings = ProjectSettings.from_profile(data)
+        return settings
+
     def _mode(self, mode: str | None) -> ResolvedMode:
         return self.config.resolved_mode(mode)
 
-    def _effective_paths(
-        self,
-        root: str | Path | None,
-        paths: Sequence[str] | None,
-        *,
-        mode: str | None = None,
-    ) -> list[str]:
+    def add_paths(self, args: list[str], paths: Sequence[str] | None, *, mode: str | None = None) -> list[str]:
+        """Append the agent's `paths` to `args`, a `robotcode ...` command.
+
+        Without them, server mode passes robotcode's global `-dp .`: robotcode then runs the paths its configuration
+        and profiles give, and the root (the working directory) only when none are configured. A positional `.`
+        would replace the configured paths. Client mode adds nothing; its paths belong to the client.
+        """
         if paths:
-            return list(paths)
-        if self._mode(mode) == "client":
-            return []
-        resolved_root = self.config.resolve_root(root)
-        if _has_configured_paths(resolved_root):
-            return []
-        return ["."]
+            args.extend(paths)
+        elif self._mode(mode) != "client" and args[:2] == ["robotcode", "-r"]:
+            args[3:3] = ["-dp", "."]  # a global option: after `-r <root>`, before the subcommand
+        return args
 
     def build_global_args(
         self,
@@ -489,7 +516,7 @@ class CliRunner:
         base.extend(["discover", action])
         if action in ("info", "files"):
             if action == "files":
-                base.extend(self._effective_paths(root, paths, mode=mode))
+                self.add_paths(base, paths, mode=mode)
             return base
         if action == "metadata" and include_values:
             base.append("--values")
@@ -508,8 +535,7 @@ class CliRunner:
             base.extend(["-btm", btm])
         for ebtm in exclude_by_test_metadata or []:
             base.extend(["-ebtm", ebtm])
-        base.extend(self._effective_paths(root, paths, mode=mode))
-        return base
+        return self.add_paths(base, paths, mode=mode)
 
     def build_analyze_args(
         self,
@@ -609,8 +635,7 @@ class CliRunner:
             args.extend(["-ebtm", ebtm])
         for var in variables or []:
             args.extend(["-v", var])
-        args.extend(self._effective_paths(root, paths, mode=mode))
-        return args
+        return self.add_paths(args, paths, mode=mode)
 
     def build_results_args(
         self,
@@ -652,7 +677,7 @@ class CliRunner:
                     "--outputdir",
                     ".",
                     "--output",
-                    output_path or self.default_merge_output(root, mode=mode),
+                    output_path or self.default_merge_output(root, profile=profile, mode=mode),
                     "--log",
                     "NONE",
                     "--report",
@@ -708,12 +733,14 @@ class CliRunner:
             args.extend(["-ebtm", ebtm])
         return args
 
-    def default_merge_output(self, root: str | Path | None, *, mode: str | None = None) -> str:
-        """`<configured output-dir>/merged.xml`, or `merged.xml` when none is configured."""
+    def default_merge_output(
+        self, root: str | Path | None, *, profile: str | None = None, mode: str | None = None
+    ) -> str:
+        """`merged.xml` in the output folder robotcode resolves (its default is `results`), else `merged.xml`."""
         if self._mode(mode) == "client":
             return "merged.xml"
-        output_dir = _load_project_config(self.config.resolve_root(root)).get("output-dir")
-        return f"{output_dir}/merged.xml" if output_dir else "merged.xml"
+        settings = self.project_settings(root, profile)
+        return settings.merge_output() if settings else "merged.xml"
 
     def selection_warning(
         self,
@@ -721,6 +748,7 @@ class CliRunner:
         root: str | Path | None,
         paths: Sequence[str] | None,
         by_longname: Sequence[str] | None,
+        profile: str | None = None,
         mode: str | None = None,
     ) -> str | None:
         """Warn when a single `.robot` file inside the configured `paths` is used as the run target."""
@@ -728,7 +756,8 @@ class CliRunner:
         if len(files) != 1 or self._mode(mode) == "client":
             return None
         resolved_root = self.config.resolve_root(root)
-        cfg_paths = configured_paths(resolved_root)
+        settings = self.project_settings(resolved_root, profile)
+        cfg_paths = settings.paths if settings else ()
         if not cfg_paths:
             return None
         target = (resolved_root / files[0]).resolve()
@@ -739,7 +768,7 @@ class CliRunner:
         if not inside:
             return None
         rel = target.relative_to(resolved_root).as_posix() if resolved_root in target.parents else files[0]
-        suggestion = self._longnames_for_file(resolved_root, rel)
+        suggestion = self._longnames_for_file(resolved_root, rel, profile)
         combined = " together with `by_longname`" if by_longname else ""
         return (
             f"`paths` names the single file '{files[0]}'{combined}: it becomes the top suite, so parent "
@@ -748,8 +777,12 @@ class CliRunner:
             + (f", for example by_longname={suggestion}." if suggestion else " taken from `rf_discover`.")
         )
 
-    def _longnames_for_file(self, root: Path, rel: str) -> list[str]:
-        args = self.build_global_args(root=root, json_format=True, mode="server") + ["discover", "tests"]
+    def _longnames_for_file(self, root: Path, rel: str, profile: str | None = None) -> list[str]:
+        args = self.add_paths(
+            self.build_global_args(root=root, profile=profile, json_format=True, mode="server") + ["discover", "tests"],
+            None,
+            mode="server",
+        )
         outcome = run_process(
             self.robotcode_command(args, root)[0],
             cwd=str(root),

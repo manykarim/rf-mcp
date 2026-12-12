@@ -8,7 +8,7 @@
 > install it from GitHub:
 >
 > ```bash
-> uv add --dev "rf-mcp @ git+https://github.com/manykarim/rf-mcp" "robotcode[all]>=2.9.0.dev115"
+> uv add --dev "rf-mcp @ git+https://github.com/manykarim/rf-mcp" "robotcode[all]>=2.9.0.dev230"
 > ```
 >
 > **Using rf-mcp 0.36.x or earlier?** Install it as a tool and register it with your coding agents:
@@ -20,7 +20,7 @@
 >
 > The full 0.36 documentation is at the [`v0.36.0` tag](https://github.com/manykarim/rf-mcp/tree/v0.36.0).
 
-`rf-mcp` is a lean, customizable Model Context Protocol (MCP) server built on **[RobotCode](https://robotcode.io/) (`>=2.9.0.dev115`) CLI**, **`robotcode session`**, and **FastMCP Skills over MCP (SEP-2640)**.
+`rf-mcp` is a lean, customizable Model Context Protocol (MCP) server built on **[RobotCode](https://robotcode.io/) (`>=2.9.0.dev230`) CLI**, **`robotcode session`**, and **FastMCP Skills over MCP (SEP-2640)**.
 
 It empowers coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity (`agy`)**, **GitHub Copilot**, **OpenCode**) to discover, analyze, document, author (`repl`), debug (`robot-debug`), execute, and maintain Robot Framework tests and tasks across local machines, remote test runners, zero-daemon remote MCP setups, and CI pipelines.
 
@@ -61,7 +61,7 @@ It empowers coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravi
 ## Installation & Quick Start
 
 rf-mcp needs Python 3.11+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
-`robotcode[all]>=2.9.0.dev115` (currently a pre-release) in your project's own environment, so it sees the libraries
+`robotcode[all]>=2.9.0.dev230` (currently a pre-release) in your project's own environment, so it sees the libraries
 and `robot.toml` your tests use. Older uv versions (0.9 is confirmed) refuse robotcode's pre-release sub-packages
 during the install unless `--prerelease=allow` is passed.
 
@@ -93,12 +93,12 @@ through uv without changing the project. See
 ### Option B: install into the project
 
 ```bash
-uv add --dev rf-mcp "robotcode[all]>=2.9.0.dev115"
+uv add --dev rf-mcp "robotcode[all]>=2.9.0.dev230"
 rf-mcp init --agent all --write                 # writes .mcp.json, .codex/config.toml, .vscode/mcp.json, ...
 ```
 
 The project files `init` writes start `uv run rf-mcp` and contain no paths, so they can be committed and work in
-every clone. With pip: `pip install rf-mcp "robotcode[all]>=2.9.0.dev115"`. Name robotcode with its pre-release
+every clone. With pip: `pip install rf-mcp "robotcode[all]>=2.9.0.dev230"`. Name robotcode with its pre-release
 version as shown: `--prerelease=allow` or `pip --pre` would also pull pre-releases of every other dependency (for
 example FastMCP alphas).
 
