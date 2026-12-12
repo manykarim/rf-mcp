@@ -149,7 +149,7 @@ rf-mcp picks that environment in this order:
 What runs in the chosen environment:
 
 - **rf-mcp's own environment** (rf-mcp is installed in the project): its robotcode runs directly.
-- **An environment with robotcode `2.9.0.dev115` or newer:** that robotcode runs directly.
+- **An environment with robotcode `2.9.0.dev230` or newer:** that robotcode runs directly.
 - **An environment without robotcode, or with an older one:** rf-mcp adds its own robotcode version on top with
   `uv run --no-project --python <interpreter> --with "robotcode[all]==<version>"`, plus one `--with` per robotcode
   sub-package at the same version, so every pre-release is named and works on older uv too. This needs
@@ -165,6 +165,20 @@ as "not a project defect". `rf-mcp doctor` shows which environment a project get
 rf-mcp does not have its own project file. Paths, `python-path`, variables, listeners and profiles come from
 `robot.toml` (and `pyproject.toml` `[tool.robot]`), exactly as for `robotcode` on the command line. To check what a
 profile resolves to, ask for `rf_discover` with `action='profile_show'` and `profile='<name>'`.
+
+robotcode resolves the configuration, not rf-mcp. It merges the user-level `robot.toml`, then `pyproject.toml`
+`[tool.robot]`, `robot.toml` and `.robot.toml`, and applies the call's `profile` or the `default-profiles`.
+
+- **Paths:** when a call gives no `paths`, rf-mcp passes `-dp .`. robotcode then runs or lists the configured
+  `paths`, and the project root only when none are configured.
+- **Output folder:** before a REPL or debug session starts, rf-mcp creates the output folder robotcode reports. With
+  no `output-dir` that is robotcode's default, `results`. `rf_results action='merge'` without `output_path` writes
+  `merged.xml` there, or to the `[rebot]` `output-dir` when one is set.
+- **Settings robotcode can't evaluate:** a setting robotcode can't evaluate, such as an `expr` that raises an error,
+  counts as unset.
+- **When changes take effect:** rf-mcp keeps what robotcode reported until `pyproject.toml`, `robot.toml` or
+  `.robot.toml` in the root changes. A change to the user-level `robot.toml` takes effect after one of those files
+  changes, or after a restart.
 
 ## Skills
 

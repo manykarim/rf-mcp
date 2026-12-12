@@ -125,9 +125,9 @@ def test_build_doc_args_and_pyproject_testpaths(tmp_path: Path) -> None:
     cfg = ServerConfig(execution_mode="server", workspace_root=tmp_path)
     runner = CliRunner(cfg)
 
-    # Should still append "." when pyproject.toml only defines pytest testpaths
+    # Without paths, robotcode chooses them (configured paths, else the root): `-dp .`, no positional path
     disc_args = runner.build_discover_args("suites")
-    assert disc_args[-1] == "."
+    assert disc_args[3:5] == ["-dp", "."] and disc_args[-1] == "suites"
 
     # Should map the library positionally and split pipe-delimited patterns
     doc_args = runner.build_doc_args(

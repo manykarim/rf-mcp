@@ -9,7 +9,7 @@ import pytest
 
 from robotmcp.runner.environment import EnvironmentResolver, venv_python
 
-PIN = "2.9.0.dev115"
+PIN = "2.9.0.dev230"
 
 
 def make_venv(path: Path, *, layout: str = "nt" if os.name == "nt" else "posix", robotcode_exe: bool = False) -> Path:
@@ -42,7 +42,7 @@ class Probes:
         self.command_calls.append(prefix)
         if prefix[0] == "uv":
             return (True, f"robotcode, version {PIN}") if self.layer_ok else (False, "No solution found: Python 3.8")
-        return True, "robotcode, version 2.9.0-dev.120"
+        return True, "robotcode, version 2.9.0-dev.250"
 
 
 @pytest.fixture
@@ -71,7 +71,7 @@ def test_a_configured_interpreter_wins_over_the_venv(tmp_path: Path, empty_path)
     configured = make_venv(tmp_path / "envs" / "rf", layout="posix", robotcode_exe=True)
     (tmp_path / ".robotframework").mkdir()
     (tmp_path / ".robotframework" / "rf-mcp.toml").write_text('python = "envs/rf/bin/python"\n', encoding="utf-8")
-    probes = Probes({configured: "2.9.0.dev186"})
+    probes = Probes({configured: "2.9.0.dev231"})
     env = resolver(probes, empty_path).resolve(tmp_path)
     assert env.source == "configured" and env.interpreter == tmp_path / "envs/rf/bin/python"
     assert env.command_prefix == (str(configured.parent / "robotcode"),)
@@ -81,20 +81,20 @@ def test_a_missing_configured_interpreter_is_reported_and_skipped(tmp_path: Path
     python = make_venv(tmp_path / ".venv", robotcode_exe=True)
     (tmp_path / ".robotframework").mkdir()
     (tmp_path / ".robotframework" / "rf-mcp.toml").write_text('python = "gone/python"\n', encoding="utf-8")
-    env = resolver(Probes({python: "2.9.0.dev186"}), empty_path).resolve(tmp_path)
+    env = resolver(Probes({python: "2.9.0.dev231"}), empty_path).resolve(tmp_path)
     assert env.source == "venv"
     assert any("gone/python" in note for note in env.notes)
 
 
 def test_a_supported_project_robotcode_runs_without_uv(tmp_path: Path, empty_path) -> None:
     python = make_venv(tmp_path / ".venv", robotcode_exe=True)
-    probes = Probes({python: "2.9.0.dev186"})
+    probes = Probes({python: "2.9.0.dev231"})
     env = resolver(probes, empty_path).resolve(tmp_path)
-    assert env.source == "venv" and not env.layered and env.robotcode_version == "2.9.0.dev186"
+    assert env.source == "venv" and not env.layered and env.robotcode_version == "2.9.0.dev231"
     assert env.command_prefix[0].endswith(("robotcode.exe", "robotcode")) and probes.command_calls == []
 
 
-@pytest.mark.parametrize("project_version", [None, "1.5.0"])
+@pytest.mark.parametrize("project_version", [None, "1.5.0", "2.9.0.dev229"])
 def test_missing_or_old_robotcode_gets_rf_mcps_version_layered(tmp_path: Path, empty_path, project_version) -> None:
     python = make_venv(tmp_path / ".venv")
     probes = Probes({python: project_version})
@@ -104,6 +104,8 @@ def test_missing_or_old_robotcode_gets_rf_mcps_version_layered(tmp_path: Path, e
                                   "--with", f"robotcode[all]=={PIN}", "robotcode")
     assert probes.command_calls == [env.command_prefix]
     assert env.warning is None
+    found = f"robotcode {project_version}" if project_version else "no robotcode"
+    assert any(f"has {found}; rf-mcp adds robotcode {PIN}" in note for note in env.notes), env.notes
 
 
 def test_without_uv_nothing_is_layered_and_both_remedies_are_named(tmp_path: Path, empty_path) -> None:
@@ -125,7 +127,7 @@ def test_the_activated_environment_is_used_when_the_project_has_no_venv(tmp_path
     active = make_venv(tmp_path / "poetry-env", robotcode_exe=True)
     project = tmp_path / "project"
     project.mkdir()
-    env = resolver(Probes({active: "2.9.0.dev150"}), {**empty_path, "VIRTUAL_ENV": str(tmp_path / "poetry-env")}).resolve(project)
+    env = resolver(Probes({active: "2.9.0.dev240"}), {**empty_path, "VIRTUAL_ENV": str(tmp_path / "poetry-env")}).resolve(project)
     assert env.source == "activated" and env.interpreter == active
 
 
@@ -146,7 +148,7 @@ def test_a_supported_robotcode_on_path_is_used(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
     env = resolver(Probes(), {"PATH": str(other / ("Scripts" if os.name == "nt" else "bin"))}).resolve(project)
-    assert env.source == "path" and env.robotcode_version == "2.9.0-dev.120"
+    assert env.source == "path" and env.robotcode_version == "2.9.0-dev.250"
 
 
 def test_nothing_usable_falls_back_to_rf_mcps_robotcode_with_a_warning(tmp_path: Path, empty_path) -> None:
@@ -170,7 +172,7 @@ def test_resolutions_are_cached_until_the_environment_changes(tmp_path: Path, em
     assert len(probes.version_calls) == 1 and len(probes.command_calls) == 1
 
     # Installing a package touches site-packages; the next call resolves again.
-    probes.versions[python.resolve()] = "2.9.0.dev186"
+    probes.versions[python.resolve()] = "2.9.0.dev231"
     (python.parent / ("robotcode.exe" if os.name == "nt" else "robotcode")).write_text("", encoding="utf-8")
     site = next((tmp_path / ".venv").glob("Lib/site-packages")) if os.name == "nt" else next((tmp_path / ".venv").glob("lib/python*/site-packages"))
     later = site.stat().st_mtime + 10
@@ -190,7 +192,7 @@ def test_the_documented_rf_mcp_toml_example_resolves(tmp_path: Path, empty_path)
     (python.parent / "robotcode").write_text("", encoding="utf-8")
     (tmp_path / ".robotframework").mkdir()
     (tmp_path / ".robotframework" / "rf-mcp.toml").write_text(line + "\n", encoding="utf-8")
-    env = resolver(Probes({python: "2.9.0.dev186"}), empty_path).resolve(tmp_path)
+    env = resolver(Probes({python: "2.9.0.dev231"}), empty_path).resolve(tmp_path)
     assert env.source == "configured" and env.interpreter == python
 
 
@@ -254,7 +256,7 @@ def inventory_resolver(probes: Probes, environ: dict[str, str], dists: Distribut
 def test_the_project_venvs_packages_are_listed(tmp_path: Path, empty_path) -> None:
     python = make_venv(tmp_path / ".venv", robotcode_exe=True)
     dists = Distributions({"robotframework-browser": "20.1.0", "robotframework_PlatynUI": "0.12.0"})
-    res = inventory_resolver(Probes({python: "2.9.0.dev186"}), empty_path, dists)
+    res = inventory_resolver(Probes({python: "2.9.0.dev231"}), empty_path, dists)
     inventory = res.installed_distributions(tmp_path)
     assert inventory == {"robotframework-browser": "20.1.0", "robotframework-platynui": "0.12.0"}
     assert dists.calls == [python]
@@ -264,7 +266,7 @@ def test_the_project_venvs_packages_are_listed(tmp_path: Path, empty_path) -> No
 def test_a_package_installed_later_is_listed(tmp_path: Path, empty_path) -> None:
     python = make_venv(tmp_path / ".venv", robotcode_exe=True)
     dists = Distributions({"robotframework-browser": "20.1.0"})
-    res = inventory_resolver(Probes({python: "2.9.0.dev186"}), empty_path, dists)
+    res = inventory_resolver(Probes({python: "2.9.0.dev231"}), empty_path, dists)
     assert "robotframework-requests" not in (res.installed_distributions(tmp_path) or {})
     dists.packages = {"robotframework-browser": "20.1.0", "robotframework-requests": "0.9.7"}
     site = next(p for p in (tmp_path / ".venv").rglob("site-packages"))
@@ -282,7 +284,7 @@ def test_no_inventory_when_libraries_are_not_visible(tmp_path: Path, empty_path)
 
 def test_a_failed_listing_gives_no_inventory(tmp_path: Path, empty_path) -> None:
     python = make_venv(tmp_path / ".venv", robotcode_exe=True)
-    res = inventory_resolver(Probes({python: "2.9.0.dev186"}), empty_path, Distributions(None))
+    res = inventory_resolver(Probes({python: "2.9.0.dev231"}), empty_path, Distributions(None))
     assert res.installed_distributions(tmp_path) is None
 
 

@@ -342,7 +342,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
             mode=mode,
         )
         warning = cli_runner.selection_warning(
-            root=root, paths=paths, by_longname=by_longname, mode=mode
+            root=root, paths=paths, by_longname=by_longname, profile=profile, mode=mode
         )
         with record_operation(
             "rf_mcp.run",
@@ -606,7 +606,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
             out = res.to_response()
             if action == "start":
                 warning = cli_runner.selection_warning(
-                    root=root, paths=paths, by_longname=by_longname, mode=mode
+                    root=root, paths=paths, by_longname=by_longname, profile=profile, mode=mode
                 )
                 if warning:
                     out["warning"] = " ".join(w for w in (warning, out.get("warning")) if w)

@@ -32,7 +32,8 @@ from packaging.version import InvalidVersion, Version
 
 logger = logging.getLogger(__name__)
 
-MIN_ROBOTCODE = "2.9.0.dev115"
+MIN_ROBOTCODE = "2.9.0.dev230"
+INSTALL_HINT = f'uv add --dev "robotcode[all]>={MIN_ROBOTCODE}"'
 CONFIG_FILE = Path(".robotframework") / "rf-mcp.toml"
 LAYER_PROBE_TIMEOUT_SECONDS = 300
 VERSION_PROBE_TIMEOUT_SECONDS = 30
@@ -366,7 +367,7 @@ class EnvironmentResolver:
         warning = (
             f"No project environment was usable for {root}, so robotcode ran in rf-mcp's own environment and the "
             f"project's libraries are not visible. Fix: {remedies}, or add robotcode to the project environment "
-            '(`uv add --dev "robotcode[all]>=2.9.0.dev115"`). Run `rf-mcp doctor` to check.'
+            f"(`{INSTALL_HINT}`). Run `rf-mcp doctor` to check."
         )
         if notes:
             warning += " Details: " + " ".join(notes)[:800]
@@ -383,7 +384,7 @@ def own_robotcode_available() -> bool:
 
 def missing_robotcode_instruction(root: Path, env: ProjectEnvironment, resolver: EnvironmentResolver) -> str:
     """Name the fix for a robotcode that could not be started, for the way rf-mcp is installed."""
-    add = 'uv add --dev "robotcode[all]>=2.9.0.dev115"'
+    add = INSTALL_HINT
     started = env.command_prefix[0]
     if resolver.is_own(root / ".venv"):
         fix = f"Add robotcode to the project environment (`{add}`)"

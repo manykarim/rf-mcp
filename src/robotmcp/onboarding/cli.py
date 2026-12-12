@@ -16,7 +16,7 @@ from robotmcp.config import ServerConfig
 from robotmcp.onboarding.agent_config import detect_install_kind, generate_agent_mcp_configs, init_exit_code
 from robotmcp.hints import load_custom_rules_with_errors
 from robotmcp.runner.cli_runner import resolve_robotcode_executable
-from robotmcp.runner.environment import EnvironmentResolver
+from robotmcp.runner.environment import INSTALL_HINT, MIN_ROBOTCODE, EnvironmentResolver, supported
 from robotmcp.runner.shell_escape import build_agent_env
 from robotmcp.skills.official import BUNDLED, fetch_and_record, load_official_skills
 from robotmcp.skills.provider import discover_skill_summaries, resolve_skill_roots, scan_skills
@@ -32,7 +32,6 @@ AGENT_SKILL_TARGETS: dict[str, str] = {
 
 REQUIRED_COMMANDS = ("discover", "analyze", "doc", "robot", "results", "session", "repl", "robot-debug", "rebot", "profiles", "config")
 REQUIRED_SESSION_COMMANDS = ("start", "send", "wait", "status", "result", "interrupt", "list", "stop")
-INSTALL_HINT = 'uv add --dev "robotcode[all]>=2.9.0.dev115"'
 
 
 def _help_commands(help_text: str) -> set[str]:
@@ -69,7 +68,7 @@ def _run_help(rc_exec: list[str], args: list[str], root: Path) -> str:
 
 
 def _check_robotcode_status(root: Path, rc_exec: list[str] | None = None) -> dict[str, Any]:
-    """Inspect `robotcode` CLI version and the subcommands rf-mcp calls (`session` needs >=2.9.0.dev115)."""
+    """Inspect `robotcode` CLI version (at least `MIN_ROBOTCODE`) and the subcommands rf-mcp calls."""
     rc_exec = rc_exec or resolve_robotcode_executable()
     try:
         ver_proc = subprocess.run(
@@ -101,12 +100,9 @@ def _check_robotcode_status(root: Path, rc_exec: list[str] | None = None) -> dic
     )
     session_commands = {name: name in session_level for name in REQUIRED_SESSION_COMMANDS}
 
-    meets_min = False
-    m = re.search(r"(\d+)\.(\d+)\.(\d+)", version_str)
-    if m:
-        major, minor = int(m.group(1)), int(m.group(2))
-        if (major, minor) >= (2, 9) and all(session_commands.values()):
-            meets_min = True
+    # `robotcode, version 2.9.0-dev.230`; packaging reads `2.9.0-dev.230` as 2.9.0.dev230
+    m = re.search(r"\d+\.\d+\.\d+\S*", version_str)
+    meets_min = m is not None and supported(m.group(0)) and all(session_commands.values())
 
     complete = meets_min and all(required_commands.values())
     return {
@@ -238,6 +234,10 @@ def run_doctor(
         missing += [f"session {k}" for k, v in rc_info.get("session_commands", {}).items() if not v]
         if missing:
             print(f"Missing Cmds   : {', '.join(missing)}")
+        if rc_info["installed"] and not rc_info["meets_min_version"]:
+            print(f"Version        : {rc_info['version'] or 'unknown'} (rf-mcp needs robotcode {MIN_ROBOTCODE} or newer)")
+        for note in e["notes"]:
+            print(f"  Note         : {note}")
         if rc_info["install_hint"] and env.libraries_visible:
             print(f"Install Hint   : {rc_info['install_hint']}")
         print(f"Active Skills  : {', '.join(s['name'] for s in skills) or 'none'}")
@@ -366,7 +366,7 @@ def run_onboarding_cli(argv: Sequence[str]) -> int:
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
     doc_p = subparsers.add_parser(
-        "doctor", help="Check robotcode >= 2.9.0.dev115, extras, skills, and hints."
+        "doctor", help=f"Check robotcode >= {MIN_ROBOTCODE}, extras, skills, and hints."
     )
     doc_p.add_argument("-r", "--root", default=None, help="Workspace root.")
     doc_p.add_argument(

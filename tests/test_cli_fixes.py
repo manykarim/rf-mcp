@@ -101,12 +101,12 @@ def test_a_layered_prefix_reaches_run_process(tmp_path: Path, monkeypatch: pytes
         return real_run([sys.executable, "-c", "print('{}')"], **kwargs)
 
     monkeypatch.setattr(cr, "run_process", fake_run)
-    resolver = _isolated(tmp_path, uv="uv", pin="2.9.0.dev115", version_probe=lambda _p: None,
-                         command_probe=lambda _prefix: (True, "robotcode, version 2.9.0-dev.115"))
+    resolver = _isolated(tmp_path, uv="uv", pin="2.9.0.dev230", version_probe=lambda _p: None,
+                         command_probe=lambda _prefix: (True, "robotcode, version 2.9.0-dev.230"))
     runner = CliRunner(ServerConfig(execution_mode="server", workspace_root=project), environments=resolver)
     runner.execute(runner.build_discover_args("tests"))
     assert seen[0][:9] == ["uv", "run", "--quiet", "--no-project", "--python",
-                           str(project / ".venv" / "Scripts" / "python.exe"), "--with", "robotcode[all]==2.9.0.dev115",
+                           str(project / ".venv" / "Scripts" / "python.exe"), "--with", "robotcode[all]==2.9.0.dev230",
                            "robotcode"]
     assert seen[0][9:11] == ["-r", str(project.resolve())]
 

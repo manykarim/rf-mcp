@@ -14,7 +14,6 @@ from robotmcp.hints import Hint, HintContext, HintEngine
 from robotmcp.runner.cli_runner import (
     CliRunner,
     _longname_flag,
-    configured_output_dir,
     truncate_text,
 )
 from robotmcp.runner.environment import missing_robotcode_instruction
@@ -373,8 +372,7 @@ class SessionRunner:
                     variables=variables,
                 )
             )
-            args.extend(self.cli_runner._effective_paths(root, paths, mode=mode))
-            return args
+            return self.cli_runner.add_paths(args, paths, mode=mode)
 
         if action == "send":
             if not session_id:
@@ -447,7 +445,7 @@ class SessionRunner:
         dbg_args = self.cli_runner.build_global_args(
             root=root, profile=profile, json_format=False, mode="client"
         ) + ["robot-debug", "--plain", *run_options]
-        dbg_args.extend(self.cli_runner._effective_paths(root, paths, mode="client"))
+        self.cli_runner.add_paths(dbg_args, paths, mode="client")
         return format_cli_command(
             dbg_args,
             shell=shell,
@@ -634,7 +632,7 @@ class SessionRunner:
         )
 
     def _ensure_output_dir(self, root: str | Path | None, profile: str | None, mode_override: str | None) -> None:
-        """Create the configured `output-dir` before a server-mode session starts.
+        """Create the output folder robotcode resolves (its default is `results`) before a server-mode session starts.
 
         `robot` creates it when it writes output.xml, but a REPL writes none and `rf_debug` runs with
         `--output NONE`, so `${OUTPUT DIR}` may not exist: Browser's `New Browser` then fails to write
@@ -642,7 +640,9 @@ class SessionRunner:
         """
         if self.config.resolved_mode(mode_override) != "server":
             return
-        output_dir = configured_output_dir(self.config.resolve_root(root), profile)
+        resolved_root = self.config.resolve_root(root)
+        settings = self.cli_runner.project_settings(resolved_root, profile)
+        output_dir = settings.output_folder(resolved_root) if settings else None
         if output_dir is None:
             return
         try:
