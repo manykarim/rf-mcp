@@ -388,6 +388,13 @@ def run_onboarding_cli(argv: Sequence[str]) -> int:
     )
     init_p.add_argument("--mode", choices=["server", "client"], default="server", help=argparse.SUPPRESS)
     init_p.add_argument("--url", default=None, help="Remote HTTP MCP URL (Modes 2 & 3).")
+    init_p.add_argument(
+        "--token-env",
+        default=None,
+        metavar="NAME",
+        help="With --url: send 'Authorization: Bearer' with the value of this environment variable. The entries "
+        "refer to the variable; no token value is written.",
+    )
     init_p.add_argument("-r", "--root", default=None, help="Workspace root.")
     init_p.add_argument(
         "--scope",
@@ -453,15 +460,20 @@ def run_onboarding_cli(argv: Sequence[str]) -> int:
         return 0 if rep["ok"] else 1
 
     if ns.subcommand == "init":
-        configs = generate_agent_mcp_configs(
-            agent=ns.agent,
-            mode=ns.mode,
-            root=ws_root,
-            url=ns.url,
-            write_files=ns.write,
-            scope=ns.scope,
-            official_skills=ns.official_skills,
-        )
+        try:
+            configs = generate_agent_mcp_configs(
+                agent=ns.agent,
+                mode=ns.mode,
+                root=ws_root,
+                url=ns.url,
+                write_files=ns.write,
+                scope=ns.scope,
+                official_skills=ns.official_skills,
+                token_env=ns.token_env,
+            )
+        except ValueError as exc:
+            print(f"rf-mcp init: {exc}", file=sys.stderr)
+            return 2
         print(json.dumps(configs, indent=2))
         return init_exit_code(configs)
 

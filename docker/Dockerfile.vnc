@@ -90,8 +90,9 @@ RUN chown -R appuser:appuser /app
 # Create supervisor configuration directory
 RUN mkdir -p /etc/supervisor/conf.d
 
-# Copy supervisor configuration
+# Copy supervisor configuration and the VNC wrappers (VNC and noVNC start only with VNC_PASSWORD)
 COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+COPY --chmod=755 docker/start-x11vnc.sh docker/start-novnc.sh /usr/local/bin/
 
 # Create log directory for supervisor
 RUN mkdir -p /var/log/supervisor && chown -R appuser:appuser /var/log/supervisor
@@ -112,6 +113,13 @@ USER root
 
 # Mount the Robot Framework project (the folder with robot.toml) here.
 VOLUME ["/workspace"]
+
+# Required at run time (none has a default):
+#   RF_MCP_TOKEN   bearer token clients must send (or RF_MCP_TOKEN_FILE / RF_MCP_TOKENS_FILE / RF_MCP_JWT_*);
+#                  without one rf-mcp refuses to listen on 0.0.0.0. Reaching the container by a service name
+#                  instead of localhost also needs RF_MCP_ALLOWED_HOSTS=<name>.
+#   VNC_PASSWORD   password for VNC (5900) and noVNC (6080); without it both stay off.
+# Example: docker run -e RF_MCP_TOKEN=... -e VNC_PASSWORD=... -p 8000:8000 -p 6080:6080 -v "$PWD:/workspace" <image>
 
 # Expose ports:
 # 8000 - MCP over streamable HTTP (http://<host>:8000/mcp)

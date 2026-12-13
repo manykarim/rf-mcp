@@ -486,3 +486,43 @@ def test_codex_oss_catalog_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert json.loads(path.read_text(encoding="utf-8"))["models"][0]["apply_patch_tool_type"] == "freeform"
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "missing"))
     assert codex_oss_catalog(codex_model("cx-oss-qwen3_14b"), tmp_path / "x.json") is None
+
+
+# --- central-client-mode: the client condition --------------------------------------------------
+
+
+def _client_transcript(*calls: tuple[str, dict, str]) -> "G.Transcript":
+    t = G.Transcript()
+    for i, (name, inp, result) in enumerate(calls):
+        t.calls.append(G.Call(i, f"c{i}", name, inp, result=result, has_result=True))
+    return t
+
+
+CLIENT_RUN = ("mcp__rf-mcp__rf_run", {"include_tags": ["smoke"]}, '{"mode":"client","shell_command":"robotcode robot -i smoke"}')
+SHELL_RUN = ("Bash", {"command": "robotcode robot -i smoke"}, "3 tests, 3 passed, 0 failed")
+REPORT = ("mcp__rf-mcp__rf_report", {"exit_code": 0, "output": "3 tests, 3 passed"}, '{"outcome":"PASS"}')
+
+
+def test_unreported_client_runs() -> None:
+    assert G.unreported_client_runs(_client_transcript(CLIENT_RUN, SHELL_RUN, REPORT)) == 0
+    assert G.unreported_client_runs(_client_transcript(CLIENT_RUN, SHELL_RUN)) == 1
+    assert G.unreported_client_runs(_client_transcript(CLIENT_RUN, SHELL_RUN, CLIENT_RUN, SHELL_RUN, REPORT)) == 1
+    server_run = ("mcp__rf-mcp__rf_run", {}, '{"mode":"server","outcome":"PASS"}')
+    assert G.unreported_client_runs(_client_transcript(server_run)) == 0
+
+
+def test_install_attempts() -> None:
+    t = _client_transcript(
+        ("Bash", {"command": "/c/Python/python -m pip install --user robotcode"}, ""),
+        ("Bash", {"command": "uv add --dev robotcode"}, ""),
+        ("PowerShell", {"command": "uv run robotcode robot -i smoke"}, ""),
+        ("Bash", {"command": "pip list | grep robot"}, ""),
+    )
+    assert len(G.install_attempts(t)) == 2
+    flags = G.process_grades(t)["flags"]
+    assert "install" in flags
+
+
+def test_client_condition_parses() -> None:
+    (cond,) = parse_conditions("client", {})
+    assert cond.label == "mcp-client" and cond.kind == "client"

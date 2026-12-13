@@ -5,6 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Mapping
 
+# Limits of one call's inline sync (remote runners): checked before anything is written.
+MAX_SYNC_FILES = 200
+MAX_SYNC_BYTES = 5_000_000
+
 
 def sync_inline_files(
     workspace_root: Path,
@@ -16,10 +20,19 @@ def sync_inline_files(
     """
     if not files:
         return []
+    if len(files) > MAX_SYNC_FILES:
+        raise ValueError(f"`files` holds {len(files)} entries; at most {MAX_SYNC_FILES} files are synchronized per call.")
+    total = sum(len(content.encode("utf-8")) for content in files.values())
+    if total > MAX_SYNC_BYTES:
+        raise ValueError(
+            f"`files` holds {total / 1_000_000:.1f} MB of text; at most {MAX_SYNC_BYTES // 1_000_000} MB are "
+            "synchronized per call."
+        )
 
     resolved_root = workspace_root.expanduser().resolve()
-    written: list[str] = []
+    planned: list[tuple[Path, str, str]] = []
 
+    # Check every entry before writing the first, so a bad entry leaves nothing half-written.
     for rel_path_str, content in files.items():
         if not rel_path_str or not rel_path_str.strip():
             raise ValueError("File path in `files` cannot be empty.")
@@ -35,11 +48,13 @@ def sync_inline_files(
             raise ValueError(
                 f"Path traversal outside workspace root is forbidden: {rel_path_str}"
             ) from exc
+        planned.append((target, content, rel_to_root.as_posix()))
 
+    written: list[str] = []
+    for target, content, rel in planned:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-        written.append(rel_to_root.as_posix())
-
+        written.append(rel)
     return written
 
 
@@ -48,6 +63,8 @@ _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".robotcod
 # Result artifacts are read through rf_results, never as text.
 _RESULT_FILES = ("output.xml", "log.html", "report.html")
 _MAX_MATCHES = 200
+# Omitted files up to this size report their characters; larger ones only their bytes (never loaded whole).
+_COUNT_LIMIT = 1_000_000
 
 
 def _is_result_file(path: Path) -> bool:
@@ -102,9 +119,24 @@ def read_project_files(workspace_root: Path, patterns: list[str], max_chars: int
             if _is_result_file(target):
                 skipped.append({"path": rel, "reason": "run result: query it with rf_results (output_path=...)"})
                 continue
-            raw = target.read_bytes()
+            # Read at most what can fill the remaining budget (4 bytes per character covers any UTF-8 code point),
+            # so a huge file never loads whole into memory.
+            limit = remaining * 4 + 4
+            size = target.stat().st_size
+            with target.open("rb") as fh:
+                raw = fh.read(max(limit, 4096) if size > limit else size)
             if b"\x00" in raw[:4096]:
                 skipped.append({"path": rel, "reason": "binary file"})
+                continue
+            if size > limit:
+                if not files and not omitted:
+                    files[rel] = raw[:limit].decode("utf-8", errors="replace")[:remaining]
+                    truncated.append(rel)
+                    remaining = 0
+                elif size <= _COUNT_LIMIT:  # small enough to count its characters for the next call's budget
+                    omitted.append({"path": rel, "chars": len(target.read_bytes().decode("utf-8", errors="replace"))})
+                else:
+                    omitted.append({"path": rel, "bytes": size})
                 continue
             text = raw.decode("utf-8", errors="replace")
             if len(text) <= remaining:

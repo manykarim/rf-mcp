@@ -37,8 +37,16 @@ The system SHALL support running in `server` mode over Streamable HTTP on a remo
 - **WHEN** an agent passes `files={"../escape.robot": "..."}`
 - **THEN** the tool fails with a path-traversal error and writes nothing outside the workspace root
 
+#### Scenario: Synchronized files cannot leave the startup root
+- **WHEN** an agent calls a remote runner started with `--root /workspace` with `root="/tmp"` and `files={"x.robot": "..."}`
+- **THEN** the tool fails with an error naming `root` and writes nothing
+
+#### Scenario: Synchronization is all or nothing
+- **WHEN** an agent passes 201 entries in `files`
+- **THEN** the tool fails naming the 200-file limit and writes none of them
+
 ### Requirement: Zero-daemon client execution mode for remote MCP servers
-The system SHALL support running in `client` execution mode (`--mode client` or per-call `target="client"`) where a remote `rf-mcp` server does not require any custom client daemon and instead returns shell-safe `robotcode` and `robotcode -f json session` command plans for the coding agent to execute locally via its terminal tool.
+The system SHALL support running in `client` execution mode (`--mode client` or per-call `target="client"`) where a remote `rf-mcp` server does not require any custom client daemon and instead returns shell-safe `robotcode` and `robotcode -f json session` command plans for the coding agent to execute locally via its terminal tool. A server started with `--mode client` (or `RF_MCP_MODE=client`) SHALL reject a call with `target="server"` with an error, and SHALL NOT start `robotcode` for any call.
 
 #### Scenario: Synthesize PowerShell-safe session and CLI commands protecting RF variables
 - **WHEN** an agent on Windows PowerShell calls `rf_repl` (`action="send"`) or `rf_run` against a `client`-mode `rf-mcp` server with Robot Framework variables such as `${items}`
@@ -47,6 +55,14 @@ The system SHALL support running in `client` execution mode (`--mode client` or 
 #### Scenario: Synthesized PowerShell commands execute correctly
 - **WHEN** the synthesized PowerShell 7 commands for `session start repl`, a `send` containing `${items}`, a multi-line `FOR ... END` block, and a `.save -t "It's Saved" <path>` are executed in sequence
 - **THEN** every command exits `0`, `${items}` reaches `robotcode` unexpanded, the `FOR` block runs as one input, and the saved file contains a test named `It's Saved`
+
+#### Scenario: Client-mode server refuses server execution
+- **WHEN** a server started with `--mode client` receives `rf_run` with `target="server"`
+- **THEN** the call fails with an error saying the server only returns commands, and no `robotcode` process starts
+
+#### Scenario: Server-mode server still returns commands on request
+- **WHEN** a server started with `--mode server` receives `rf_run` with `target="client"`
+- **THEN** it returns the command for the client's shell, as before
 
 ### Requirement: Client-mode paths belong to the client machine
 In `client` mode the system SHALL treat `root`, `paths`, and file arguments as paths on the client machine. It SHALL NOT resolve them against the server filesystem, SHALL NOT inspect server-side `robot.toml` / `pyproject.toml` to decide default paths, and SHALL emit `-r <root>` verbatim only when the agent passes `root` (otherwise `robotcode` discovers the project root from the client's working directory).
@@ -81,8 +97,12 @@ The system SHALL operate non-interactively inside CI pipelines (GitHub Actions, 
 In `server` mode the system SHALL resolve each call's project root in this order: the call's `root` argument; the `--root` option or `RF_MCP_ROOT`; the client's MCP roots; the server's working directory. A root from the working directory SHALL be the nearest folder at or above it that contains `.robot.toml`, `robot.toml`, `pyproject.toml`, `.git` or `.hg`, or the working directory itself when there is none.
 
 #### Scenario: The root argument wins
-- **WHEN** a server started with `--root /srv/a` receives `rf_run` with `root="/srv/b"`
+- **WHEN** a stdio server started with `--root /srv/a` receives `rf_run` with `root="/srv/b"`
 - **THEN** the run uses `/srv/b`
+
+#### Scenario: The root argument stays inside the startup root on HTTP
+- **WHEN** an HTTP server started with `--root /srv/a` receives `rf_run` with `root="/srv/b"`
+- **THEN** the call fails with an error naming `root` and `/srv/a`
 
 #### Scenario: A pinned root wins over the client's roots
 - **WHEN** a server started with `--root /workspace` receives a call without `root` from a client that reports the MCP root `file:///home/dev/shop`
@@ -91,6 +111,10 @@ In `server` mode the system SHALL resolve each call's project root in this order
 #### Scenario: The client's single MCP root is used
 - **WHEN** a server started without `--root` receives a call without `root` from a client that reports exactly one `file://` root
 - **THEN** the call uses that folder as the project root
+
+#### Scenario: A remote client's MCP root is ignored
+- **WHEN** an HTTP server started without `--root` in `/workspace` receives a call without `root` from a client that reports the MCP root `file:///C:/Users/dev/shop`
+- **THEN** the call uses `/workspace`
 
 #### Scenario: A server started in a subfolder finds the project
 - **WHEN** a server started without `--root` in `<project>/tests/ui`, by a client without MCP roots, receives a call without `root`, and `<project>/robot.toml` exists
@@ -172,3 +196,72 @@ rf-mcp's package requirement, the check that decides whether a project's robotco
 #### Scenario: Install hint names the minimum
 - **WHEN** rf-mcp cannot start robotcode for a root and returns its install hint
 - **THEN** the hint asks for `robotcode[all]>=2.9.0.dev230`
+
+### Requirement: Batched client-mode commands run in both supported shells
+When a client-mode `rf_repl` or `rf_debug` send holds several parts, the system SHALL return one `shell_command` that PowerShell 7 and bash both parse, that sets the agent environment variables before the first robotcode invocation, and that runs the parts in order and stops at the first part that exits non-zero.
+
+#### Scenario: Two-part batch in PowerShell 7
+- **WHEN** an agent sends a two-part statement (a keyword line and a `.vars --user` dot command) through `rf_repl action="send"` to a client-mode server with `shell="powershell"`, and runs the returned `shell_command` in `pwsh` against an open session
+- **THEN** PowerShell parses it, both parts run in order, and the exit code is 0
+
+#### Scenario: Two-part batch in bash
+- **WHEN** the same send uses `shell="bash"` and the command runs in bash
+- **THEN** both parts run in order and the exit code is 0
+
+#### Scenario: The chain stops at a failing part
+- **WHEN** the first part of a batch fails in either shell
+- **THEN** the second part does not run and the command's exit code is non-zero
+
+### Requirement: Client-mode commands use the project environment and never install
+Every client-mode response that carries a command SHALL instruct the agent to run it with the project's robotcode: on
+PATH, in the project's virtual environment (`.venv/bin/robotcode`, `.venv\Scripts\robotcode.exe`) or through
+`uv run robotcode`. The instruction SHALL forbid installing or upgrading packages, and SHALL say to stop and tell the
+user when robotcode is missing or older than the supported minimum.
+
+#### Scenario: robotcode not on PATH
+- **WHEN** an agent gets a client-mode `rf_repl` start command and its shell reports `robotcode: command not found`
+- **THEN** the response it already has tells it to try the project's `.venv` and `uv run robotcode`, and not to run `pip install` or any other installer
+
+#### Scenario: robotcode too old
+- **WHEN** the agent reports a send whose output says `No such command 'session'`
+- **THEN** the hints say the project's robotcode is older than 2.9.0.dev230 and that the user must update the project environment
+
+### Requirement: Client-mode commands can run in a running container
+The tools that return client-mode commands SHALL accept a `container` argument naming a running container, with an
+optional `podman:` or `wsl-docker:` prefix. The command SHALL then run robotcode through `exec` in that container, in
+the `--container-root` folder (default `/work`), with the robotcode environment variables passed as `-e` options and
+Robot Framework variables protected from both the client shell and the container. A server-mode call with `container`
+SHALL fail with an error.
+
+#### Scenario: Run in a local Docker container
+- **WHEN** an agent on bash calls `rf_run` in client mode with `container="rf-shop"` and `by_longname=["Shop.Checkout"]`
+- **THEN** the command is `docker exec -e ROBOTCODE_FORCE_AI_AGENT=1 -e PYTHONUTF8=1 -e PYTHONIOENCODING=utf-8 -w /work rf-shop robotcode robot -bl 'Shop.Checkout'` or equivalent, with no shell environment prefix
+
+#### Scenario: REPL session kept across docker exec
+- **WHEN** an agent runs the client-mode `rf_repl` start, two sends (`${x}=  Evaluate  secrets.token_hex(4)  modules=secrets`, then `${y}=  Evaluate  '${x}'[::-1]`) and stop with `container="rf-shop"` on a running container
+- **THEN** the second send prints `${y}` equal to `${x}` reversed
+
+#### Scenario: Docker in WSL from PowerShell
+- **WHEN** an agent on PowerShell calls `rf_repl` with `container="wsl-docker:rf-shop"` and a statement containing `${x}`
+- **THEN** the command starts with `wsl --exec docker exec` and `${x}` reaches robotcode unexpanded
+
+#### Scenario: Container in server mode
+- **WHEN** a server-mode call passes `container`
+- **THEN** the call fails with an error saying `container` applies to client mode only
+
+### Requirement: Client-mode sessions are stopped after use
+The client-mode response to an `rf_repl` or `rf_debug` `start` SHALL instruct the agent to stop the session with
+`action='stop'` when its work is done, including after a failure.
+
+#### Scenario: Start instruction names the stop
+- **WHEN** an agent calls `rf_debug action='start'` in client mode
+- **THEN** the instruction says to call `rf_debug action='stop'` with the session id when done
+
+### Requirement: The debug fallback needs a closed session
+The client-mode `rf_debug` start instruction SHALL allow the one-shot `fallback_command` only after the start failed
+with `Can't create the files of the session`, or a command for that session reported `No session '<id>' is open`. It
+SHALL name `robotcode session list` to check a session before giving up on it.
+
+#### Scenario: Fallback only after a closed session is shown
+- **WHEN** an agent in `client` mode gets the `rf_debug` start response
+- **THEN** its instruction names the two error texts that allow the fallback, and says to check with `robotcode session list` first when the start returned a session id

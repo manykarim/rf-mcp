@@ -23,6 +23,15 @@ duplicate them.
 | `--timeout` | `RF_MCP_TIMEOUT` | `60` | Seconds a session call waits before it returns `status: running` (poll with `action='wait'`). |
 | `--otel-endpoint` | `RF_MCP_OTEL_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP collector URL; see [OpenTelemetry](#opentelemetry). |
 | `--otel-service-name` | `OTEL_SERVICE_NAME` | `rf-mcp` | `service.name` of exported telemetry. |
+| `--token-file` | `RF_MCP_TOKEN` (the token itself), `RF_MCP_TOKEN_FILE` | none | Shared bearer token for `http` and `sse`; the file wins over `RF_MCP_TOKEN`. See [Security of HTTP servers](#security-of-http-servers). |
+| `--tokens-file` | `RF_MCP_TOKENS_FILE` | none | Personal tokens, one `<identity> <token>` or `<identity> sha256:<hex>` line per developer. |
+| `--jwt-jwks-uri`, `--jwt-public-key` | `RF_MCP_JWT_JWKS_URI`, `RF_MCP_JWT_PUBLIC_KEY` | none | Check JWTs from the company identity provider with its JWKS or a PEM public key. |
+| `--jwt-issuer`, `--jwt-audience` | `RF_MCP_JWT_ISSUER`, `RF_MCP_JWT_AUDIENCE` | none | Required issuer and audience of those JWTs. |
+| `--jwt-required-scope` (repeatable) | `RF_MCP_JWT_REQUIRED_SCOPES` (comma-separated) | none | Scopes every JWT must carry. |
+| `--identity-claim` | `RF_MCP_IDENTITY_CLAIM` | `sub` | JWT claim used as the caller identity, for example `preferred_username` or `email`. |
+| `--allow-unauthenticated` | `RF_MCP_ALLOW_UNAUTHENTICATED` | off | Let a server that runs robotcode listen on a non-loopback address without authentication (behind a proxy that authenticates). |
+| `--allowed-host` (repeatable) | `RF_MCP_ALLOWED_HOSTS` (comma-separated) | loopback names and the bind address | Extra `Host` header values to accept, such as a service name; `*` turns the check off. |
+| `--allowed-origin` (repeatable) | `RF_MCP_ALLOWED_ORIGINS` (comma-separated) | same origin and loopback | Extra browser origins to accept. |
 | | `RF_MCP_SKILL_POINTERS` | `1` | `0` turns off `project_skills` and the skill links on hints; see [Skills for the project's libraries](#skills-for-the-projects-libraries). For troubleshooting and comparisons. |
 | `-V`, `--version` | | | Print the version. |
 
@@ -55,29 +64,136 @@ profile, for example `rf-mcp -r /path/to/project -p ci`. This is what `rf-mcp in
 ### Remote test runner (server mode, HTTP)
 
 ```bash
-rf-mcp --mode server --transport http --host 0.0.0.0 --port 8000 -r /workspace
+RF_MCP_TOKEN=... rf-mcp --mode server --transport http --host 0.0.0.0 --port 8000 -r /workspace
 ```
 
 rf-mcp runs next to the browsers, devices or displays, for example in the [Docker image](DOCKER.md). The agent
 edits files locally and sends them with the `files` argument (`{"tests/login.robot": "<content>"}`); the server
 writes them below the root before the call. Paths are relative to the root, and absolute paths or `..` are refused.
+One call synchronizes at most 200 files and 5 MB of text.
 
-The HTTP transport has no authentication. Bind it to a private network or put it behind a proxy that
-authenticates.
+A runner on a non-loopback address needs authentication; see [Security of HTTP servers](#security-of-http-servers).
 
 ### Client mode
 
 ```bash
-rf-mcp --mode client --transport http --host 0.0.0.0 --port 8000 --skills-dir /opt/team-skills
+rf-mcp --mode client --transport http --host 0.0.0.0 --port 8000 --tokens-file /etc/rf-mcp/tokens \
+  --skills-dir /opt/team-skills
 ```
 
-Tools return a `command` for the agent's shell instead of running it. The agent's `root` is passed to `robotcode -r`
+This is the setup for a central server: one rf-mcp for every developer's agent, each with a personal token (or a JWT),
+while the tests run where each developer runs them.
+
+Tools return a `command` for the agent's shell instead of running it. A server started with `--mode client` never
+runs robotcode: a call with `target='server'` fails with an error. The agent's `root` is passed to `robotcode -r`
 as given, because it is a path on the client machine; without one, `-r` is left out. `rf_debug start` also returns
 a `fallback_command` for agent shells that end background processes. `rf_repl` has none, because a one-shot REPL
-cannot replay earlier turns. After a local run, the agent can pass the output to `rf_diagnose`.
+cannot replay earlier turns. After a local run, the agent reports the output with `rf_report` (see below).
 
 Client-mode commands are tested in PowerShell 7+ and bash. Windows PowerShell 5.1 is not tested; its quoting of
 native arguments differs.
+
+### Central server
+
+One rf-mcp in client mode serves every developer's agent, and never runs Robot Framework itself. Each developer keeps
+`robotcode[all]` (2.9.0.dev230 or newer) in the project's own environment; nothing else is installed on their machine.
+
+- **Deployment:** `--mode client` with authentication, so each call carries the developer's identity: `--tokens-file`
+  for personal tokens or the JWT options for single sign-on (see [Security of HTTP servers](#security-of-http-servers)).
+  Team skills (`--skills-dir`) and team hints (`--hints-file`) apply to every developer.
+- **Workflow the responses ask for:**
+  1. The agent runs the returned `shell_command` in its own shell with the project's robotcode (on `PATH`,
+     `.venv/bin/robotcode`, `.venv\Scripts\robotcode.exe` or `uv run robotcode`). Responses forbid installing or
+     upgrading packages.
+  2. After an `rf_run` command, and after a failed `rf_repl` or `rf_debug` send, the agent calls `rf_report` with the
+     exit code and output. The server answers as server mode would: the outcome line, the failed tests, hints from the
+     built-in rules and `--hints-file`, and after the third failing run of the same test the pointer to `rf_debug`.
+     Failure streaks are counted per developer and project.
+  3. The agent stops the REPL and debug sessions it started.
+- **Containers:** with `container="<name>"` (or `podman:<name>`, `wsl-docker:<name>`), commands run through `exec` in
+  a container that is already running, in `--container-root` (default `/work`); see
+  [Running in a local container](DOCKER.md#running-in-a-local-container).
+- **Reported results are the agent's report.** The server parses the output it is given and cannot prove that a run
+  happened; responses mark them `reported_by_client`. In the 2026-12-12 experiments every reported result matched the
+  run's `output.xml`.
+
+What the agents did with a central client-mode server in those experiments (Windows, robotcode only in each project's
+`.venv`):
+
+| agent | runs and `rf_report` | REPL and debug sessions |
+| --- | --- | --- |
+| Claude Code, OpenCode, Copilot CLI | yes | live sessions |
+| Codex | yes (its sandbox needs a PowerShell it can start) | one-shot debug fallback in its sandbox: the sandbox blocks robotcode's session folder and named pipes; live sessions without the sandbox |
+| Antigravity | yes | one-shot debug fallback: its terminal ends background processes after each command |
+
+## Security of HTTP servers
+
+stdio needs none of this: the agent starts rf-mcp itself. On `http` and `sse`, rf-mcp checks every request.
+
+- **Host and Origin.** A request whose `Host` header is not a loopback name, the bind address or an
+  `--allowed-host` gets HTTP 421; a browser request from a foreign `Origin` gets 403. This stops DNS rebinding and
+  cross-site requests. A container reached as `localhost:8000` through a port mapping works as it is; one reached by
+  its service name needs `--allowed-host <name>`. Behind a proxy that rewrites `Host`, use `--allowed-host '*'`.
+- **Authentication.** With a method configured, every request must send `Authorization: Bearer <token>`; anything
+  else gets 401 and no tool runs. Each method gives the caller an identity, recorded in OpenTelemetry spans as
+  `enduser.id`.
+
+| method | options | identity | for |
+| --- | --- | --- | --- |
+| shared token | `RF_MCP_TOKEN` or `--token-file` | `shared` | one user or one pipeline |
+| tokens file | `--tokens-file` | the line's name | a central server without single sign-on |
+| JWT | `--jwt-jwks-uri` (or `--jwt-public-key`), `--jwt-issuer`, `--jwt-audience` | the `--identity-claim` value | single sign-on with the company identity provider |
+
+  Methods can be combined; a token is accepted when one of them accepts it.
+
+- **Start-up refusal.** A server that can run robotcode (`--mode server` or `auto`) refuses to listen on a
+  non-loopback address without authentication. `--allow-unauthenticated` overrides this for setups where a proxy
+  authenticates; rf-mcp then logs that anyone who can reach the port can run code on the host. A `--mode client`
+  server only returns commands, so it starts without authentication, and logs that all callers share the identity
+  `anonymous`.
+- **The project root is a boundary.** In server mode on HTTP, a call's `root` must be the startup root (`--root`,
+  or the root found from the working directory) or a folder inside it, and so must the path arguments the server
+  uses: `paths`, `files`, `outputdir`, `output`, `rerunfailed`, `output_path`, `baseline`, `merge_inputs`,
+  `extract_dir`, `save_path`, `source`, `variable_files`, file breakpoints and a library given as a file. A path
+  outside fails with an error naming the argument. MCP roots outside the startup root are ignored.
+- **A `.robot` file can run any code.** Python in a `.robot` file, a library, a listener or a variable file runs on the
+  server. The root boundary keeps confused agents inside the project; authentication is what keeps strangers out.
+  On a server-mode runner, all authenticated clients can still see and stop each other's sessions.
+
+### Tokens file
+
+```text
+# rf-mcp tokens: <identity> <token> or <identity> sha256:<hex of the token>
+alice  sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b
+bob    sha256:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f64fa110485587aa5ef
+```
+
+Identities are letters, digits and `. _ @ + -`, each used once; `shared` and `anonymous` are reserved. A hash keeps the
+secrets out of the file: `printf %s "$TOKEN" | sha256sum`. To add or revoke a developer, edit the file and restart
+rf-mcp. A token stays valid until its line is removed; use JWTs when tokens must expire.
+
+Each developer keeps their token in an environment variable, and `rf-mcp init --url <url> --token-env <NAME>` writes
+an entry that refers to it:
+
+| agent | how the entry refers to the token |
+| --- | --- |
+| Claude Code | `"headers": {"Authorization": "Bearer ${NAME}"}` in `.mcp.json`; `claude mcp add --header` for the user |
+| Codex | `bearer_token_env_var = "NAME"`; `codex mcp add --bearer-token-env-var` for the user |
+| OpenCode | `"headers": {"Authorization": "Bearer {env:NAME}"}` |
+| Copilot CLI (user) | `copilot mcp add --header "Authorization: Bearer ${NAME}"` |
+| VS Code, Antigravity | no documented reference in headers: `init` prints the header to add by hand |
+
+### JWT and single sign-on
+
+rf-mcp checks a JWT's signature, issuer, audience, expiry and required scopes, and takes the identity from
+`--identity-claim`. It does not run a sign-in flow, and it does not publish OAuth metadata
+(`/.well-known/oauth-protected-resource`), so an agent cannot discover the identity provider and sign in by itself,
+even though Claude Code, Codex, Copilot CLI and OpenCode support OAuth for MCP servers that advertise one. Two setups
+work:
+
+- **A token in an environment variable,** obtained with the company's own tool (for example a CLI that prints an
+  access token for the audience `rf-mcp`), and referred to with `--token-env` as above.
+- **A gateway** that signs the developer in and adds the token to each request; rf-mcp still checks it.
 
 ## How the project root is found
 
@@ -96,9 +212,9 @@ In server mode, each tool call works in one project root, chosen in this order:
 Project skills (`.robotframework/skills/`) follow the same rules for every request, so they come from the
 client's workspace folders even when the agent starts rf-mcp elsewhere. With several workspace folders, the
 skills of all of them are served, and the first folder wins when two define a skill of the same name. Client
-mode uses only the pinned root or step 4. Custom hints are read again for each call's root. The server
-instructions and the default hints are read once at startup, from the pinned root or from step 4: the
-instructions go out before the client reports its folders.
+mode uses only the pinned root or step 4. Custom hints come from each call's root (see [Hints](#hints)). The server
+instructions are built once at startup, from the pinned root or from step 4: they go out before the client reports
+its folders.
 
 How the agents start a stdio server, measured on 2026-11-11 with a probe server that logged its working directory
 and the client's `initialize` request:
@@ -352,9 +468,15 @@ The built-in rules link the official library skills first and the built-in ones 
 violation links `skill://rf-browser/references/locators.md`, or `skill://rf-locators/references/browser.md` when the
 official skills are not installed.
 
+Every tool that attaches hints uses the call's project: the `--hints-file` when one is set, else
+`<call root>/.robotframework/hints.toml`, else the built-in rules alone. An edited `hints.toml` applies on the next
+call, without a restart. In client mode the server cannot read the client's files, so its own `--hints-file` (or its
+startup root's `hints.toml`) applies.
+
 A file that does not parse, or a rule with an invalid regular expression or a `skills` entry that is not a `skill://`
-link, is skipped with a warning naming the file, line and rule id; the other rules stay active. `rf-mcp doctor` and
-the server instructions list skipped entries.
+link, is skipped with a warning naming the file, line and rule id; the other rules stay active. The first response
+that uses such a file carries the warning, once per version of the file; `rf-mcp doctor` and the server instructions
+list skipped entries of the startup project's file.
 
 ## OpenTelemetry
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, AsyncIterator, Literal
 
@@ -10,7 +11,9 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from robotmcp.auth import ANONYMOUS, build_auth, caller_identity
 from robotmcp.client_roots import ClientRoots
+from robotmcp.guards import ContainerTargets, ToolGuards
 from robotmcp.args import ArgumentAliases, PlainOptionalSchemas, CaseInsensitive, Shell, StrDict, StrList, Target
 from robotmcp.config import ServerConfig
 from robotmcp.hints import HintContext, HintEngine
@@ -24,18 +27,24 @@ from robotmcp.runner import (
 )
 from robotmcp.runner.cli_runner import (
     ANALYZE_CLEAN_NOTE,
+    CLIENT_RUN_REPORT,
     DiscoverAction,
     DocAction,
     ResultsAction,
+    client_instruction,
     decode_analyze_exit_code,
+    outcome_line,
+    parse_console_failures,
     project_discover_data,
     run_outcome,
+    truncate_data,
 )
 from robotmcp.skills import build_server_instructions, mount_skills_provider
 from robotmcp.skills.pointers import SkillPointers
 from robotmcp.telemetry import record_operation
 
 # Shared parameter types: every tool uses the same names for the same things.
+Container = Annotated[str | None, Field(description="Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root).")]
 Root = Annotated[str | None, Field(description="Project root (folder with robot.toml); default: --root, the client's workspace folder, or the server's working folder walked up to robot.toml.")]
 Profile = Annotated[str | None, Field(description="robot.toml profile to apply (-p).")]
 TargetArg = Annotated[Target | None, Field(description="Override the execution mode: 'server' runs robotcode here, 'client' returns a command for your shell.")]
@@ -64,6 +73,21 @@ MAY_OVERWRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, ide
 
 _RESULT_FILE_SUFFIXES = (".xml", ".json")
 
+# rf_report parses at most the first 256 KB and the last 1.75 MB of a reported output: the totals line and the last
+# failures sit at the end of robot's console output.
+REPORT_HEAD_CHARS = 256_000
+REPORT_TAIL_CHARS = 1_750_000
+
+
+def _report_text(output: str) -> tuple[str, str | None]:
+    """The part of a reported output that is parsed, and a note when its middle was skipped."""
+    if len(output) <= REPORT_HEAD_CHARS + REPORT_TAIL_CHARS:
+        return output, None
+    skipped = len(output) - REPORT_HEAD_CHARS - REPORT_TAIL_CHARS
+    text = output[:REPORT_HEAD_CHARS] + "\n" + output[-REPORT_TAIL_CHARS:]
+    return text, (f"The output is {len(output)} characters long; its middle {skipped} characters were skipped, so a "
+                  "failure listed only there is missing from `failures`.")
+
 
 def _reject_result_files(**values: Any) -> None:
     """Raise when a result file is passed anywhere but `output_path` / `baseline` / `merge_inputs`."""
@@ -78,25 +102,41 @@ def _reject_result_files(**values: Any) -> None:
 
 
 class FailureStreaks:
-    """Count, per test, the rf_run calls in a row it failed in; at 3 (then every 3rd) say to debug instead.
+    """Count, per test, the runs in a row it failed in; at 3 (then every 3rd) say to debug instead.
+
+    Counted per caller identity and project, so developers on one central server do not share streaks. Runs are
+    server-mode rf_run calls and runs reported with rf_report.
 
     2026-11-07 Codex/GPT-5.6-Luna (demoshop T1) edited and reran one failing test 14 times without opening
     rf_debug; the "retry once" rule lives in the server instructions, which Codex never shows the model.
     """
 
-    def __init__(self) -> None:
-        self.streaks: dict[str, int] = {}
+    MAX_KEYS = 1024
 
-    def update(self, failures: list[str], exit_code: int | None) -> str | None:
+    def __init__(self) -> None:
+        self._by_key: OrderedDict[tuple[str, str], dict[str, int]] = OrderedDict()
+
+    def counts(self, identity: str = ANONYMOUS, project: str = "") -> dict[str, int]:
+        """The current streaks of one caller in one project."""
+        return dict(self._by_key.get((identity, project), {}))
+
+    def update(
+        self, failures: list[str], exit_code: int | None, *, identity: str = ANONYMOUS, project: str = ""
+    ) -> str | None:
+        key = (identity, project)
+        streaks = self._by_key.pop(key, {})
         if exit_code == 0 and not failures:
-            self.streaks.clear()
-            return None
-        names = [f.split(": ", 1)[0] for f in failures]
-        self.streaks = {n: self.streaks.get(n, 0) + 1 for n in names}
-        stuck = [n for n, k in self.streaks.items() if k >= 3 and k % 3 == 0]
+            streaks = {}
+        else:
+            names = [f.split(": ", 1)[0] for f in failures]
+            streaks = {n: streaks.get(n, 0) + 1 for n in names}
+        self._by_key[key] = streaks  # most recently used last
+        while len(self._by_key) > self.MAX_KEYS:
+            self._by_key.popitem(last=False)
+        stuck = [n for n, k in streaks.items() if k >= 3 and k % 3 == 0]
         if not stuck:
             return None
-        return (f"{', '.join(stuck)} failed in {self.streaks[stuck[0]]} runs in a row. Stop editing and rerunning: "
+        return (f"{', '.join(stuck)} failed in {streaks[stuck[0]]} runs in a row. Stop editing and rerunning: "
                 "rf_debug action='start' with its longname pauses at the failure, so you can inspect the page or "
                 "variables (.vars --user, Get Aria Snapshot) before the next fix.")
 
@@ -104,11 +144,10 @@ class FailureStreaks:
 def create_server(config: ServerConfig | None = None) -> FastMCP:
     """Create and configure the FastMCP server instance for `rf-mcp`."""
     cfg = config or ServerConfig.from_env_and_args(argv=[])
+    # The start-up project's hints only feed the server instructions; each call uses its own project's rules.
     hint_engine = HintEngine(hints_file=cfg.resolve_hints_file())
-    cli_runner = CliRunner(cfg, hint_engine=hint_engine)
-    session_runner = SessionRunner(
-        cfg, cli_runner=cli_runner, hint_engine=hint_engine
-    )
+    cli_runner = CliRunner(cfg)
+    session_runner = SessionRunner(cfg, cli_runner=cli_runner)
     failure_streaks = FailureStreaks()
 
     @asynccontextmanager
@@ -118,10 +157,14 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         finally:
             session_runner.stop_project_sessions()
 
-    mcp = FastMCP(name="rf-mcp", lifespan=server_lifespan)
+    # Authentication applies to HTTP and SSE only; stdio is the agent's own process.
+    auth = build_auth(cfg) if cfg.transport in ("http", "sse") else None
+    mcp = FastMCP(name="rf-mcp", lifespan=server_lifespan, auth=auth)
     mcp.add_middleware(ArgumentAliases())
     client_roots = ClientRoots(cfg)
     mcp.add_middleware(client_roots)
+    mcp.add_middleware(ToolGuards(cfg))  # after ClientRoots: checks the injected root too
+    mcp.add_middleware(ContainerTargets(cfg))
     mcp.add_middleware(SkillPointers(cfg, cli_runner.environments))  # after ClientRoots: needs the call's root
     mcp.add_transform(PlainOptionalSchemas())
     skill_summaries = mount_skills_provider(mcp, cfg, client_roots=client_roots)
@@ -129,15 +172,12 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         cfg, skill_summaries, hint_load_errors=hint_engine.load_errors
     )
 
-    def _effective_hint_engine(root: str | None) -> HintEngine:
-        custom_hints = cfg.resolve_hints_file(root)
-        if custom_hints is not None:
-            return HintEngine(hints_file=custom_hints)
-        return hint_engine
-
     def _sync(files: dict[str, str] | None, mode: str, root: str | None) -> list[str]:
         if files and mode == "server":
-            return sync_inline_files(cfg.resolve_root(root), files)
+            try:
+                return sync_inline_files(cfg.resolve_root(root), files)
+            except ValueError as exc:  # limits, traversal, root outside the startup root
+                raise ToolError(str(exc)) from exc
         return []
 
     @mcp.tool(annotations=READ_ONLY)
@@ -156,6 +196,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         include_values: Annotated[bool, Field(description="action='metadata': include the values.")] = True,
         verbose: Annotated[bool, Field(description="Return robotcode's full items instead of longname/source/tags.")] = False,
         paths: Paths = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -214,6 +255,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         filter_glob: Annotated[str | None, Field(description="Glob of files to analyze, e.g. 'tests/**/*.robot'.")] = None,
         collect_unused: Annotated[bool, Field(description="Also report unused keywords and variables.")] = False,
         files: Files = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -267,6 +309,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
             StrList | None,
             Field(description="Keyword name or name fragments; several are matched with OR, e.g. ['upload', 'file', 'attach']."),
         ] = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -314,6 +357,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         dryrun: Annotated[bool, Field(description="Check keywords and arguments without executing (--dryrun).")] = False,
         paths: Paths = None,
         files: Files = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -359,8 +403,13 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
                 hint_keyword="robot",
             )
             res.warning = " ".join(w for w in (warning, res.warning) if w) or None
+            if res.mode == "client":
+                res.instruction = client_instruction(CLIENT_RUN_REPORT)
             if res.mode == "server":
-                res.instruction = failure_streaks.update(res.failures or [], res.exit_code) or res.instruction
+                streak = failure_streaks.update(
+                    res.failures or [], res.exit_code, identity=caller_identity(), project=str(cfg.resolve_root(root))
+                )
+                res.instruction = streak or res.instruction
             tracker.set_result(exit_code=res.exit_code or 0, hints_count=len(res.hints))
             out = res.to_response()
             verdict = run_outcome(res, dryrun=dryrun)
@@ -370,7 +419,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
                 out["synced_files"] = synced
             return out
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(annotations=WRITES_FILES)  # merge and extract_dir write files
     def rf_results(
         action: Annotated[
             Annotated[ResultsAction, CaseInsensitive()],
@@ -395,6 +444,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         baseline: Annotated[str | None, Field(description="action='diff': the older result file to compare against.")] = None,
         only: Annotated[StrList | None, Field(description="action='diff': new-failures, new-passes, status-changes, added and/or removed.")] = None,
         merge_inputs: Annotated[StrList | None, Field(description="action='merge': result files, the full run first, then the reruns.")] = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -454,9 +504,15 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
                 hint_keyword=f"results {action}",
                 hint_kind="cli",
             )
-            if action == "merge" and res.exit_code == 0:
+            # rebot exits with the number of failed tests (1-249, 250 for 250 or more): the merge itself completed
+            if action == "merge" and res.mode == "server" and res.exit_code is not None and 0 <= res.exit_code <= 250:
                 merged = args[args.index("--output") + 1]
                 res.instruction = f"Merged into '{merged}'. Inspect it with rf_results(output_path='{merged}')."
+                if res.exit_code > 0:
+                    plural = "test" if res.exit_code == 1 else "tests"
+                    more = " or more" if res.exit_code == 250 else ""
+                    res.instruction += f" It holds {res.exit_code}{more} failed {plural}."
+                res.hints = []
             tracker.set_result(exit_code=res.exit_code or 0, hints_count=len(res.hints))
             return res.to_response()
 
@@ -482,6 +538,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         idle_timeout_minutes: IdleTimeout = None,
         stop_scope: StopScope = "id",
         files: Files = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -556,6 +613,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         idle_timeout_minutes: IdleTimeout = None,
         stop_scope: StopScope = "id",
         files: Files = None,
+        container: Container = None,
         root: Root = None,
         profile: Profile = None,
         target: TargetArg = None,
@@ -624,7 +682,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         root: Root = None,
     ) -> dict[str, Any]:
         """Use when a keyword, REPL statement or run failed and the attached hints did not help, or in client mode with the output of a local robotcode run. Returns ranked recovery hints with fix examples for Browser, SeleniumLibrary, RequestsLibrary, AppiumLibrary, BuiltIn and robotcode sessions, plus project rules from .robotframework/hints.toml. Mistake to avoid: retrying the same failing call unchanged - apply the hint and change one thing."""
-        engine = _effective_hint_engine(root)
+        engine = cli_runner.hints_for(root)
         with record_operation(
             "rf_mcp.diagnose",
             operation="diagnose",
@@ -641,10 +699,77 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
                 max_hints=max_hints,
             )
             tracker.set_result(exit_code=0, hints_count=len(hints))
-            return {
+            out: dict[str, Any] = {
                 "keyword": keyword,
                 "hints_count": len(hints),
                 "hints": [h.model_dump() for h in hints],
             }
+            warning = cli_runner.hints_warning(root)
+            if warning:
+                out["warning"] = warning
+            return out
+
+    @mcp.tool(annotations=READ_ONLY)
+    def rf_report(
+        exit_code: Annotated[int, Field(description="Exit code of the command you ran.")],
+        output: Annotated[str, Field(description="The command's complete output (stdout and stderr), as printed.")],
+        operation: Annotated[
+            Annotated[Literal["run", "repl", "debug"], CaseInsensitive()],
+            Field(description="Which tool's command you ran: run (rf_run), repl (rf_repl send) or debug (rf_debug send)."),
+        ] = "run",
+        command: Annotated[str | None, Field(description="The command you ran, as returned in shell_command.")] = None,
+        session_id: SessionId = None,
+        root: Root = None,
+    ) -> dict[str, Any]:
+        """Use when you ran a client-mode command from rf_run in your shell (always), or an rf_repl/rf_debug send that failed. Send its exit_code and complete output: the server returns what server mode would - the outcome line, the failed tests, recovery hints and the nudge after repeated failures. The output is not echoed back. Mistake to avoid: reporting a run as done from your own reading of the output instead of calling rf_report."""
+        text, note = _report_text(output)
+        with record_operation(
+            "rf_mcp.report",
+            operation=f"report.{operation}",
+            execution_mode="client",
+            profile=cfg.profile,
+        ) as tracker:
+            out: dict[str, Any] = {
+                "mode": "client",
+                "reported_by_client": True,
+                "operation": operation,
+                "exit_code": exit_code,
+            }
+            if session_id:
+                out["session_id"] = session_id
+            failures: list[str] = []
+            if operation == "run":
+                failures = parse_console_failures(text)
+                out["outcome"] = outcome_line(exit_code, text, failures, dryrun="--dryrun" in (command or ""))
+                failed = exit_code != 0 or bool(failures) or "[ ERROR ]" in text
+            else:
+                failed = exit_code != 0 or "[ FAIL ]" in text or "[ ERROR ]" in text
+            if failures:
+                shown, cut = truncate_data(failures, cfg.max_output_chars // 2)
+                out["failures"] = shown
+                if cut:
+                    note = " ".join(n for n in (note, cut) if n)
+            hints = []
+            if failed:
+                # A client-mode root is a path on the client: the server's own hint rules apply.
+                hints = cli_runner.hints_for(None).diagnose(
+                    HintContext(
+                        keyword="robot" if operation == "run" else (command or operation),
+                        error_text="\n".join(failures) if failures else text,
+                    ),
+                    kind="runtime",
+                )
+                if hints:
+                    out["hints"] = [h.model_dump() for h in hints]
+            if operation == "run":
+                streak = failure_streaks.update(
+                    failures, exit_code, identity=caller_identity(), project=str(root or "")
+                )
+                if streak:
+                    out["instruction"] = streak
+            if note:
+                out["note"] = note
+            tracker.set_result(exit_code=exit_code, hints_count=len(hints))
+            return out
 
     return mcp

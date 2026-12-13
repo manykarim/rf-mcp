@@ -15,7 +15,9 @@ from robotmcp.runner.cli_runner import CliRunner
 from robotmcp.server import create_server
 from robotmcp.skills.provider import INSTRUCTIONS_MAX_CHARS
 
-RF_TOOLS = ("rf_discover", "rf_analyze", "rf_doc", "rf_run", "rf_results", "rf_repl", "rf_debug", "rf_diagnose")
+RF_TOOLS = (
+    "rf_discover", "rf_analyze", "rf_doc", "rf_run", "rf_results", "rf_repl", "rf_debug", "rf_diagnose", "rf_report"
+)
 
 
 def _field(obj, snake: str, camel: str):
@@ -109,7 +111,7 @@ async def test_tool_schemas_share_parameter_names_and_describe_every_parameter(t
         tool = tools[name]
         props = _field(tool, "input_schema", "inputSchema")["properties"]
         assert "kind" not in props and "mode" not in props and "execution_target" not in props, name
-        if name != "rf_diagnose":
+        if name not in ("rf_diagnose", "rf_report"):
             assert "action" in props or name in ("rf_analyze", "rf_run"), name
             assert props["target"].get("enum") == ["server", "client"] or any(
                 o.get("enum") == ["server", "client"] for o in props["target"].get("anyOf", [])
@@ -128,8 +130,10 @@ async def test_tool_schemas_share_parameter_names_and_describe_every_parameter(t
     assert "before any rf_run" in tools["rf_analyze"].description
     assert "existing test fails" in tools["rf_debug"].description
     assert "no existing test" in tools["rf_repl"].description
-    for read_only in ("rf_discover", "rf_doc", "rf_results", "rf_diagnose"):
+    for read_only in ("rf_discover", "rf_doc", "rf_diagnose"):
         assert _field(tools[read_only].annotations, "read_only_hint", "readOnlyHint") is True
+    # merge and extract_dir write files (secure-remote-http)
+    assert _field(tools["rf_results"].annotations, "read_only_hint", "readOnlyHint") is False
     assert _field(tools["rf_repl"].annotations, "destructive_hint", "destructiveHint") is True
 
 
@@ -296,7 +300,31 @@ def test_failure_streak_points_to_rf_debug_after_three_failing_runs() -> None:
     assert "Order Total failed in 3 runs in a row" in third and "rf_debug" in third
     assert s.update(fail, 1) is None  # then every 3rd
     assert s.update(["Other: x"], 1) is None  # a different failure starts its own count
-    assert s.update([], 0) is None and s.streaks == {}
+    assert s.update([], 0) is None and s.counts() == {}
+
+
+def test_failure_streaks_are_kept_per_caller_and_project() -> None:
+    from robotmcp.server import FailureStreaks
+
+    s = FailureStreaks()
+    fail = ["Order Total: 90.85 != 79.00"]
+    s.update(fail, 1, identity="alice", project="/p")
+    s.update(fail, 1, identity="alice", project="/p")
+    assert s.update(fail, 1, identity="bob", project="/p") is None  # bob's first
+    assert s.update(fail, 1, identity="alice", project="/q") is None  # alice, other project
+    third = s.update(fail, 1, identity="alice", project="/p") or ""
+    assert "Order Total failed in 3 runs in a row" in third
+    assert s.counts("bob", "/p") == {"Order Total": 1}
+
+
+def test_failure_streaks_drop_the_least_recently_used_key() -> None:
+    from robotmcp.server import FailureStreaks
+
+    s = FailureStreaks()
+    for i in range(FailureStreaks.MAX_KEYS + 1):
+        s.update(["T: x"], 1, identity=f"dev{i}")
+    assert s.counts("dev0") == {}  # the oldest key was dropped
+    assert s.counts(f"dev{FailureStreaks.MAX_KEYS}") == {"T": 1}
 
 
 def test_truncate_data_cuts_one_dominant_string_before_lists() -> None:
@@ -370,3 +398,15 @@ async def test_action_description_teaches_reload_by_stop_and_start(tmp_path: Pat
     action = _field(spec, "input_schema", "inputSchema")["properties"]["action"]
     assert "restart" not in json.dumps(action)
     assert "after stop and a new start" in action["description"]
+
+
+def test_client_mode_instructions_name_rf_report_and_the_environment(tmp_path: Path) -> None:
+    from robotmcp.server import create_server
+
+    client_text = create_server(ServerConfig(execution_mode="client", workspace_root=tmp_path)).instructions or ""
+    server_text = create_server(ServerConfig(execution_mode="server", workspace_root=tmp_path)).instructions or ""
+    assert len(client_text) <= INSTRUCTIONS_MAX_CHARS
+    assert "| output of a command you ran | rf_report |" in client_text
+    assert "never install packages" in client_text and "Call rf_report after every rf_run command" in client_text
+    assert "an error the attached hints do not explain" not in client_text
+    assert "an error the attached hints do not explain | rf_diagnose" in server_text and "rf_report" not in server_text

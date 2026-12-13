@@ -65,7 +65,7 @@ def test_cli_flags_override_env(tmp_path: Path) -> None:
     cfg = ServerConfig.from_env_and_args(argv=argv, env=env)
     assert cfg.execution_mode == "client"
     assert cfg.resolved_mode() == "client"
-    assert cfg.resolved_mode(override="server") == "server"
+    assert cfg.resolved_mode(override="server") == "client"  # --mode client is locked
     assert cfg.profile == "ci"
     assert cfg.skills_dirs == [skill_dir_env.resolve(), skill_dir_cli.resolve()]
     assert cfg.resolve_hints_file() == hints_path.resolve()
@@ -176,3 +176,155 @@ def test_official_skills_refresh_interval(raw: str, hours: float, caplog: pytest
     assert cfg.official_skills_refresh_hours == hours
     if raw in ("soon", "-3"):
         assert "RF_MCP_OFFICIAL_SKILLS_REFRESH" in caplog.text
+
+
+# --- secure-remote-http: authentication settings, allowlists, root jail, client-mode lock ---
+
+
+def test_token_file_wins_over_env_and_is_stripped(tmp_path: Path) -> None:
+    token_file = tmp_path / "token"
+    token_file.write_text("  from-file \n", encoding="utf-8")
+    cfg = ServerConfig.from_env_and_args(argv=["--token-file", str(token_file)], env={"RF_MCP_TOKEN": "from-env"})
+    assert cfg.token == "from-file"
+    assert "from-file" not in repr(cfg)
+
+
+def test_token_from_env_and_absent(tmp_path: Path) -> None:
+    assert ServerConfig.from_env_and_args(argv=[], env={"RF_MCP_TOKEN": " t1 "}).token == "t1"
+    cfg = ServerConfig.from_env_and_args(argv=[], env={})
+    assert cfg.token is None
+    assert not cfg.has_auth
+
+
+def test_empty_token_file_stops_the_start(tmp_path: Path) -> None:
+    token_file = tmp_path / "token"
+    token_file.write_text("\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="empty"):
+        ServerConfig.from_env_and_args(argv=["--token-file", str(token_file)], env={})
+
+
+def test_auth_settings_from_flags_and_env(tmp_path: Path) -> None:
+    tokens = tmp_path / "tokens"
+    cfg = ServerConfig.from_env_and_args(
+        argv=["--tokens-file", str(tokens), "--jwt-issuer", "https://idp", "--jwt-required-scope", "mcp"],
+        env={
+            "RF_MCP_JWT_JWKS_URI": "https://idp/jwks",
+            "RF_MCP_JWT_AUDIENCE": "rf-mcp",
+            "RF_MCP_JWT_REQUIRED_SCOPES": "read, run",
+            "RF_MCP_IDENTITY_CLAIM": "preferred_username",
+            "RF_MCP_ALLOW_UNAUTHENTICATED": "1",
+        },
+    )
+    assert cfg.tokens_file == tokens.resolve()
+    assert cfg.jwt_jwks_uri == "https://idp/jwks"
+    assert cfg.jwt_issuer == "https://idp"
+    assert cfg.jwt_audience == "rf-mcp"
+    assert cfg.jwt_required_scopes == ["read", "run", "mcp"]
+    assert cfg.identity_claim == "preferred_username"
+    assert cfg.allow_unauthenticated is True
+    assert cfg.has_auth
+
+
+def test_allowed_hosts_and_origins_parsing() -> None:
+    cfg = ServerConfig.from_env_and_args(
+        argv=["--allowed-host", "runner", "--allowed-host", "api", "--allowed-origin", "https://ui.example"],
+        env={"RF_MCP_ALLOWED_HOSTS": "a.example, runner,", "RF_MCP_ALLOWED_ORIGINS": "https://x.example"},
+    )
+    assert cfg.allowed_hosts == ["a.example", "runner", "api"]
+    assert cfg.allowed_origins == ["https://x.example", "https://ui.example"]
+
+
+def _http_cfg(root: Path) -> ServerConfig:
+    return ServerConfig.from_env_and_args(argv=["--transport", "http", "--root", str(root)], env={})
+
+
+def test_jail_accepts_root_and_subproject(tmp_path: Path) -> None:
+    (tmp_path / "packages" / "web").mkdir(parents=True)
+    cfg = _http_cfg(tmp_path)
+    assert cfg.confined
+    assert cfg.resolve_root() == tmp_path.resolve()
+    assert cfg.resolve_root(str(tmp_path)) == tmp_path.resolve()
+    assert cfg.resolve_root(str(tmp_path / "packages" / "web")) == (tmp_path / "packages" / "web").resolve()
+
+
+def test_jail_rejects_outside_root_and_dotdot(tmp_path: Path) -> None:
+    from robotmcp.config import RootOutsideJail
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    cfg = _http_cfg(proj)
+    with pytest.raises(RootOutsideJail, match="`root`"):
+        cfg.resolve_root(str(tmp_path / "other"))
+    with pytest.raises(RootOutsideJail):
+        cfg.resolve_root(str(proj / ".." / "other"))
+
+
+def test_jail_is_computed_once_at_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "robot.toml").write_text("", encoding="utf-8")
+    (tmp_path / "b").mkdir()
+    monkeypatch.chdir(tmp_path / "a")
+    cfg = ServerConfig.from_env_and_args(argv=["--transport", "http"], env={})
+    monkeypatch.chdir(tmp_path / "b")
+    assert cfg.resolve_root() == (tmp_path / "a").resolve()
+
+
+def test_check_inside(tmp_path: Path) -> None:
+    from robotmcp.config import RootOutsideJail
+
+    root = tmp_path.resolve()
+    cfg = _http_cfg(root)
+    assert cfg.check_inside(root, "results/out", "outputdir") == root / "results" / "out"
+    assert cfg.check_inside(root, str(root / "tests" / "a.robot"), "paths") == root / "tests" / "a.robot"
+    with pytest.raises(RootOutsideJail, match="`extract_dir`"):
+        cfg.check_inside(root, "../../tmp/x", "extract_dir")
+    with pytest.raises(RootOutsideJail, match="`save_path`"):
+        cfg.check_inside(root, str(root.parent / "x.robot"), "save_path")
+
+
+def test_check_inside_rejects_symlink_out(tmp_path: Path) -> None:
+    from robotmcp.config import RootOutsideJail
+
+    root = (tmp_path / "proj").resolve()
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    link = root / "link"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not permitted here")
+    cfg = _http_cfg(root)
+    with pytest.raises(RootOutsideJail):
+        cfg.check_inside(root, "link/x.robot", "paths")
+
+
+def test_stdio_is_not_confined(tmp_path: Path) -> None:
+    cfg = ServerConfig.from_env_and_args(argv=["--root", str(tmp_path / "a")], env={})
+    assert not cfg.confined
+    assert cfg.resolve_root(str(tmp_path / "b")) == (tmp_path / "b").resolve()
+    assert cfg.check_inside(tmp_path, "../x", "paths") == (tmp_path / ".." / "x").resolve()
+
+
+def test_client_mode_is_locked() -> None:
+    cfg = ServerConfig.from_env_and_args(argv=["--mode", "client"], env={})
+    assert cfg.resolved_mode() == "client"
+    assert cfg.resolved_mode("server") == "client"
+    server_cfg = ServerConfig.from_env_and_args(argv=["--mode", "server"], env={})
+    assert server_cfg.resolved_mode("client") == "client"
+
+
+def test_hints_file_falls_back_for_client_paths(tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    (root / ".robotframework").mkdir(parents=True)
+    hints = root / ".robotframework" / "hints.toml"
+    hints.write_text("", encoding="utf-8")
+    cfg = ServerConfig.from_env_and_args(argv=["--transport", "http", "--mode", "client", "--root", str(root)], env={})
+    assert cfg.resolve_hints_file(str(tmp_path / "client-side-shop")) == hints.resolve()
+
+
+def test_container_root_setting() -> None:
+    assert ServerConfig.from_env_and_args(argv=[], env={}).container_root == "/work"
+    assert ServerConfig.from_env_and_args(argv=[], env={"RF_MCP_CONTAINER_ROOT": "/src"}).container_root == "/src"
+    cfg = ServerConfig.from_env_and_args(argv=["--container-root", "/app"], env={"RF_MCP_CONTAINER_ROOT": "/src"})
+    assert cfg.container_root == "/app"

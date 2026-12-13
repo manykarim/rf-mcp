@@ -7,6 +7,10 @@ are injected bugs caught) and the process (did the agent use rf-mcp the intended
   skills served over MCP (`skill://...`);
 - **`cli`**: Bash/PowerShell plus the upstream robotcode agent skill in `.claude/skills/robotcode`, no MCP;
 - **`mcp:<label>`**: like `mcp`, but rf-mcp starts with `--skills-dir <dir>` (skill A/B: only the skill text differs).
+- **`client`** (run id label `mcp-client`): rf-mcp in `--mode client`, as a central server runs it. The tools return
+  commands and the agent runs them with Bash/PowerShell (pip/uv installs are blocked by guard shims). Two process
+  flags grade it: `unreported_run` (a client-mode `rf_run` without a following `rf_report`) and `install` (a shell
+  command that installs or upgrades packages).
   `--skills-dir` takes precedence over the built-in skills folder by folder name (`rf-robotcode`, `rf-locators`, `rf-requests`).
 
 Every run gets its own project copy (and its own demoshop `X-Workshop-Space` / ledger user), its transcript

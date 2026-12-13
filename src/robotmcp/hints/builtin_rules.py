@@ -329,11 +329,12 @@ BUILTIN_HINT_RULES: list[HintRule] = [
     HintRule(
         id="rf-robotcode-not-on-path",
         title="`robotcode` CLI is in a local virtualenv — prefix command with `uv run`",
-        error_pattern=r"(The term 'robotcode' is not recognized|'robotcode' is not recognized|command not found:\s*robotcode|No such file or directory.*robotcode)",
+        error_pattern=r"(The term 'robotcode' is not recognized|'robotcode' is not recognized|command not found:\s*robotcode|robotcode: command not found|No such file or directory.*robotcode)",
         keyword_pattern=r".*",
         message=(
             "`robotcode` is installed in the project's Python/uv virtual environment rather than on the global system PATH. "
-            "Prefix the `robotcode` command with `uv run ` (or `.venv/Scripts/robotcode`) when executing locally in `client` mode."
+            "Run it as `uv run robotcode`, `.venv/bin/robotcode` or `.venv\\Scripts\\robotcode.exe` when executing "
+            "locally in `client` mode. Do not install or upgrade packages: if the project has no robotcode, tell the user."
         ),
         fix_examples=[
             "uv run robotcode -f json discover tests",
@@ -517,5 +518,34 @@ BUILTIN_HINT_RULES: list[HintRule] = [
         ],
         relevance=85,
     ),
+    # 27. The project's robotcode predates `robotcode session` (rf-mcp needs MIN_ROBOTCODE, 2.9.0.dev230)
+    HintRule(
+        id="robotcode-too-old",
+        title="The project's robotcode is too old for rf-mcp",
+        error_pattern=r"No such command '(session|repl)'",
+        message=(
+            "The robotcode in the project environment is older than 2.9.0.dev230 and has no `session` command. Do not "
+            "install or upgrade it yourself: tell the user to update the project environment, for example with "
+            "`uv add --dev \"robotcode[all]>=2.9.0.dev230\"`, then run the command again."
+        ),
+        fix_examples=['uv add --dev "robotcode[all]>=2.9.0.dev230"', "robotcode --version"],
+        relevance=98,
+    ),
+    # 28. rebot cannot read one of the merge inputs
+    HintRule(
+        id="rf-merge-input-not-a-result",
+        title="A merge input is not a Robot Framework result file",
+        error_pattern=r"Reading XML source '[^']*' failed",
+        message=(
+            "`merge_inputs` must be result files written by robot (`output.xml` or the `output` you pinned), first the "
+            "full run, then the reruns. Check the paths with rf_results(action='summary', output_path=...) before "
+            "merging."
+        ),
+        fix_examples=[
+            "rf_results(action='summary', output_path='results/full.xml')",
+            "rf_results(action='merge', merge_inputs=['results/full.xml', 'results/rerun1.xml'], "
+            "output_path='results/merged.xml')",
+        ],
+        relevance=90,
+    ),
 ]
-

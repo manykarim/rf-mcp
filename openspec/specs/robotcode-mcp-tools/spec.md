@@ -118,7 +118,7 @@ The system SHALL expose an `rf_run` tool that executes suites, tests, or tasks v
 - **THEN** the system passes `--output`, `--rerunfailed`, and runs `robotcode rebot --merge` so the agent can follow the pinned-run workflow (upstream Workflow E)
 
 ### Requirement: Server-side results inspection and diffing via robotcode results
-The system SHALL expose an `rf_results` tool that queries `output.xml` or `output.json` via `robotcode -f json results` (`summary`, `show`, `log`, `stats`, `diff`), supporting tag (`-i`/`-e`), longname (`-bl`), and metadata (`-btm`/`-ebtm`) filtering without loading raw XML into the agent context.
+The system SHALL expose an `rf_results` tool that queries `output.xml` or `output.json` via `robotcode -f json results` (`summary`, `show`, `log`, `stats`, `diff`), supporting tag (`-i`/`-e`), longname (`-bl`), and metadata (`-btm`/`-ebtm`) filtering without loading raw XML into the agent context. Because `merge` and `extract_dir` write files, the tool SHALL NOT be annotated as read-only.
 
 #### Scenario: Inspect failure log and extract embedded screenshots
 - **WHEN** an agent calls `rf_results` with `action="log"`, `failed_only=True`, and `extract_dir` set
@@ -135,6 +135,10 @@ The system SHALL expose an `rf_results` tool that queries `output.xml` or `outpu
 #### Scenario: Diff against an explicit baseline
 - **WHEN** an agent calls `rf_results` with `action="diff"`, `baseline="baseline/output.xml"`, and `only="new-failures"`
 - **THEN** the system runs `robotcode -f json results diff baseline/output.xml --only new-failures` using the dedicated `baseline` parameter (not the generic `paths` list)
+
+#### Scenario: rf_results is not advertised as read-only
+- **WHEN** a client lists tools
+- **THEN** `rf_results` has `readOnlyHint=false` and `destructiveHint=false`, so clients that auto-approve read-only tools ask before a merge or an extraction writes files
 
 ### Requirement: Stateful multi-turn REPL exploration and suite export via robotcode session
 The system SHALL expose an `rf_repl` tool (`start`, `send`, `wait`, `status`, `interrupt`, `list`, `save`, `stop`) backed by `robotcode -f json session` (`session start repl`, `session send`, `session wait`, `session status`, `session interrupt`, `session list`, `session stop`) that maintains live library instances, variables (`${_}`), and imports across turns and exports runnable `.robot` files via `.save`.
@@ -257,3 +261,51 @@ configured paths the system uses itself SHALL be the ones robotcode reports.
 #### Scenario: Output folder expression that fails
 - **WHEN** a project's `output-dir` is an `expr` that raises an error, and an agent starts an `rf_repl` session
 - **THEN** the session starts without the system creating an output folder, and no folder named after the expression text is created
+
+### Requirement: Saved paths and test names round-trip
+`rf_repl action="save"` SHALL pass `save_path` and `test_name` to robotcode's `.save` command so that they arrive unchanged, including spaces, single quotes, double quotes and Windows backslashes, in both `server` and `client` mode.
+
+#### Scenario: Path with a space
+- **WHEN** an agent saves with `save_path="tests/new suite.robot"`
+- **THEN** robotcode writes `tests/new suite.robot`
+
+#### Scenario: Test name with double quotes
+- **WHEN** an agent saves with `test_name='Say "hi"'`
+- **THEN** the saved file holds a test named `Say "hi"` and the session reports no quoting error
+
+#### Scenario: Windows path with spaces
+- **WHEN** an agent on Windows saves with `save_path` set to `C:\My Tests\login.robot` and `test_name` set to `It's Saved`
+- **THEN** robotcode writes `C:\My Tests\login.robot` with a test named `It's Saved`
+
+### Requirement: A merge with failed tests is a completed merge
+`rf_results action="merge"` SHALL treat rebot exit codes 0 to 250, which count the failed tests in the merged result, as a completed merge. It SHALL return the instruction naming the merged file and how to inspect it, state the number of failed tests, and attach no hints. Exit codes above 250 SHALL be reported as errors with hints.
+
+#### Scenario: Merge after a rerun that still fails
+- **WHEN** an agent merges a pinned full run with a rerun in which 2 tests still fail
+- **THEN** the response has exit code 2, an instruction `Merged into '<file>'` with the `rf_results(output_path=...)` call to inspect it, says 2 tests failed, and holds no hints
+
+#### Scenario: Merge with an unreadable input
+- **WHEN** an agent merges a file that is not a Robot Framework result
+- **THEN** rebot exits 252 and the response carries the error output and hints, without a `Merged into` instruction
+
+### Requirement: Client-mode results are reported with rf_report
+The system SHALL expose an `rf_report` tool that takes the exit code and output of a command the agent ran from a
+client-mode response, and returns what server mode would return for it: for a run, the outcome line and the failed
+tests; on failure, matching hints and any failure-streak instruction. The response SHALL NOT echo the output and SHALL
+mark the result as reported by the client.
+
+#### Scenario: Reported failing run
+- **WHEN** an agent ran a client-mode `rf_run` command whose output ends with `1 test, 0 passed, 1 failed` and lists `Report Back Check | FAIL |` with the message `MARK-8f8d01ec`, and calls `rf_report` with `operation="run"`, `exit_code=1` and that output
+- **THEN** the response has the outcome `FAIL: 1 test, 0 passed, 1 failed. ...`, `failures` with `Report Back Check: MARK-8f8d01ec`, `reported_by_client: true`, and no copy of the output
+
+#### Scenario: Reported passing run
+- **WHEN** the agent reports `exit_code=0` with output ending in `2 tests, 2 passed, 0 failed`
+- **THEN** the outcome is `PASS: 2 tests, 2 passed, 0 failed`, with no failures and no hints
+
+#### Scenario: Reported failed REPL send
+- **WHEN** the agent reports `operation="repl"`, `exit_code=1` and output `[ FAIL ] No keyword with name 'Clik' found.`
+- **THEN** the response carries the hints the server-mode `rf_repl` would attach for that output
+
+#### Scenario: Very large output
+- **WHEN** the reported output exceeds the size the server parses
+- **THEN** the server parses its beginning and end, still finds the final totals line, and says that the middle was skipped

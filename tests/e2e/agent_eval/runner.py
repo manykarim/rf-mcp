@@ -6,6 +6,8 @@ Conditions:
   so only the skill text differs between conditions (skill A/B).
 - `cli`: Bash/PowerShell + the upstream robotcode agent skill copied to `.claude/skills/robotcode`
   (`--cli-skill` or `RF_EVAL_CLI_SKILL_DIR`), no MCP servers.
+- `client`: rf-mcp in `--mode client`, as a central server runs it: the tools return commands, and the agent runs
+  them with Bash/PowerShell. Graded on top: `rf_report` after each run, no package installs (pip/uv are guarded).
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ CLI_TOOLS = ["Bash", "PowerShell", "Read", "Write", "Edit", "Glob", "Grep", "Ski
 @dataclass(frozen=True)
 class Condition:
     label: str
-    kind: str  # "mcp" | "cli"
+    kind: str  # "mcp" | "cli" | "client"
     skills_dir: Path | None = None
     setup: tuple[str, ...] = ()  # rf-mcp onboarding steps run in the seeded project: "sync" (sync-skills)
 
@@ -49,6 +51,9 @@ def parse_conditions(spec: str, skills: dict[str, str]) -> list[Condition]:
     for item in [s.strip() for s in spec.split(",") if s.strip()]:
         if item in ("mcp", "cli"):
             out.append(Condition(item, item))
+            continue
+        if item == "client":
+            out.append(Condition("mcp-client", "client"))
             continue
         if item in SETUPS:
             out.append(Condition(item.replace("+", "-"), "mcp", setup=SETUPS[item]))
@@ -136,7 +141,7 @@ class Harness:
         self.suite.seed(dest, sc, ctx)
         skipped = []
         cx = codex_model(job.model)
-        if cx and job.condition.kind == "mcp":
+        if cx and job.condition.kind in ("mcp", "client"):
             # Codex reads MCP servers from the trusted project's .codex/config.toml (its -c overrides were not
             # picked up for MCP servers in codex-cli 0.166)
             (dest / ".codex").mkdir(exist_ok=True)
@@ -167,10 +172,11 @@ class Harness:
         return dest, skipped
 
     def mcp_config(self, job: Job, dest: Path, ctx: RunContext) -> dict | None:
-        if job.condition.kind != "mcp":
+        if job.condition.kind not in ("mcp", "client"):
             return None
         extra = {"SHOP_SPACE": ctx.space} if self.suite.name == "demoshop" else {}
-        return {"mcpServers": {"rf-mcp": self.env.mcp_server(dest, job.condition.skills_dir, extra)}}
+        mode = "client" if job.condition.kind == "client" else "server"
+        return {"mcpServers": {"rf-mcp": self.env.mcp_server(dest, job.condition.skills_dir, extra, mode=mode)}}
 
     def command(self, job: Job, mcp_path: Path | None, dest: Path | None = None) -> list[str]:
         web = job.scenario.web
@@ -199,6 +205,9 @@ class Harness:
         if job.condition.kind == "mcp":
             cmd += ["--mcp-config", str(mcp_path), "--allowedTools", *MCP_TOOLS, *(["WebFetch"] if web else []),
                     "--disallowedTools", "Bash", "PowerShell", *denied_web]
+        elif job.condition.kind == "client":  # the agent runs the returned commands itself
+            cmd += ["--mcp-config", str(mcp_path), "--allowedTools", *MCP_TOOLS, "Bash", "PowerShell",
+                    *(["WebFetch"] if web else []), "--disallowedTools", *denied_web]
         else:
             cmd += ["--allowedTools", *CLI_TOOLS, *(["WebFetch"] if web else []), "--disallowedTools", *denied_web]
         return cmd
@@ -317,7 +326,7 @@ class Harness:
             return all([self.dry(j) for j in jobs])
         if any(j.condition.kind == "cli" for j in jobs) and not (self.cli_skill and self.cli_skill.is_dir()):
             raise SystemExit("the cli condition needs the upstream robotcode skill: set RF_EVAL_CLI_SKILL_DIR or --cli-skill")
-        if any(j.condition.kind == "cli" for j in jobs):
+        if any(j.condition.kind in ("cli", "client") for j in jobs):
             self.shim_dir = write_guard_shims(self.out / "_guard", uv_executable(), self.env.pip_executable())
         self.env_fingerprint = self.env.fingerprint()
         self.start_fixtures(list({j.scenario.name: j.scenario for j in jobs}.values()))

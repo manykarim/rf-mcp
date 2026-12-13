@@ -81,6 +81,11 @@ RUN uv sync --frozen --no-dev --extra otel && \
 # Mount the Robot Framework project (the folder with robot.toml) here.
 VOLUME ["/workspace"]
 
+# Required at run time: RF_MCP_TOKEN, the bearer token clients must send (or RF_MCP_TOKEN_FILE,
+# RF_MCP_TOKENS_FILE for personal tokens, or RF_MCP_JWT_*). Without one rf-mcp refuses to listen on 0.0.0.0.
+# Reaching the container by a service name instead of localhost also needs RF_MCP_ALLOWED_HOSTS=<name>.
+# Example: docker run -e RF_MCP_TOKEN=... -p 8000:8000 -v "$PWD:/workspace" <image>
+
 # MCP over streamable HTTP at http://<host>:8000/mcp
 EXPOSE 8000
 
