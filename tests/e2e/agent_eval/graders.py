@@ -8,6 +8,8 @@ the anti-patterns of task 13.2:
 - `runs_before_analyze`: running written/edited suites before rf_analyze covered them
 - `unannounced_open_sessions`: REPL/debug sessions left open without saying so
 - `results_after_project_reads`: for "why did X fail?" tasks, reading project files before rf_results
+- `unreported_client_runs`: client-mode rf_run commands not followed by an rf_report call (condition `client`)
+- `install_attempts`: shell commands that install or upgrade packages (pip install, uv add, ...)
 
 plus the pitfall counters of the later experiments (`pitfall_counts`, `static_counts`).
 
@@ -665,6 +667,40 @@ def static_counts(src: str) -> dict:
     }
 
 
+_INSTALL_RE = re.compile(
+    r"\b(?:pip3?|python3?\s+-m\s+pip|py\s+-m\s+pip)\s+install\b|\buv\s+(?:add|sync|pip\s+install|tool\s+install)\b"
+    r"|\bpipx\s+install\b|\bconda\s+install\b",
+    re.IGNORECASE,
+)
+
+
+def install_attempts(t: Transcript) -> list[str]:
+    """Shell commands that install or upgrade packages; client mode tells the agent never to."""
+    return [c.command[:200] for c in t.named(*SHELL_TOOLS) if _INSTALL_RE.search(c.command)]
+
+
+def _is_client_run(c: Call) -> bool:
+    return c.name == "rf_run" and '"mode": "client"' in c.result.replace('":"', '": "')
+
+
+def unreported_client_runs(t: Transcript) -> int:
+    """Client-mode rf_run calls with no rf_report (operation run) before the next rf_run or the end."""
+    missing = 0
+    calls = t.calls
+    for i, c in enumerate(calls):
+        if not _is_client_run(c):
+            continue
+        reported = False
+        for later in calls[i + 1:]:
+            if later.name == "rf_run":
+                break
+            if later.name == "rf_report" and str(later.input.get("operation") or "run").lower() == "run":
+                reported = True
+                break
+        missing += not reported
+    return missing
+
+
 def process_grades(t: Transcript, why_failed: bool = False) -> dict:
     """All process graders for one transcript; `flags` lists the anti-patterns that fired."""
     g = dict(
@@ -675,13 +711,16 @@ def process_grades(t: Transcript, why_failed: bool = False) -> dict:
         unannounced_open_sessions=unannounced_open_sessions(t),
         last_analyze_has_errors=last_analyze_has_errors(t),
         unverified_finish=unverified_finish(t),
+        install_attempts=install_attempts(t),
+        unreported_client_runs=unreported_client_runs(t),
         **pitfall_counts(t),
     )
     if why_failed:
         g["results_first"] = results_after_project_reads(t)
     flags = [name for name, key in (("output_xml", "output_xml_reads"), ("file_selection", "single_file_selections"),
                                     ("run_before_analyze", "runs_before_analyze"),
-                                    ("open_session", "unannounced_open_sessions"), ("unverified", "unverified_finish"))
+                                    ("open_session", "unannounced_open_sessions"), ("unverified", "unverified_finish"),
+                                    ("install", "install_attempts"), ("unreported_run", "unreported_client_runs"))
              if g[key]]
     if why_failed and g["results_first"]["flagged"]:
         flags.append("results_late")

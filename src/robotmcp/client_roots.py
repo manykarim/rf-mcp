@@ -21,6 +21,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 from mcp import types
 
 from robotmcp.config import ServerConfig
+from robotmcp.guards import jail_roots
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,10 @@ class ClientRoots(Middleware):
             and self._config.workspace_root is None
             and self._config.resolved_mode(args.get("target")) == "server"
         ):
-            root = choose_root(await self.roots_for(context.fastmcp_context), Path.cwd())
+            # A confined (HTTP) server ignores client roots outside its startup root: on a remote server they are
+            # paths on the client's machine.
+            roots = jail_roots(self._config, await self.roots_for(context.fastmcp_context))
+            root = choose_root(roots, Path.cwd())
             if root is not None:
                 args["root"] = str(root)
         return await call_next(context)

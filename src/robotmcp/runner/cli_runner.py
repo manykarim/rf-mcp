@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from robotmcp.config import ResolvedMode, ServerConfig, ShellKind
 from robotmcp.hints import Hint, HintContext, HintEngine
 from robotmcp.runner.environment import (
+    MIN_ROBOTCODE,
     EnvironmentResolver,
     ProjectEnvironment,
     missing_robotcode_instruction,
@@ -145,16 +146,40 @@ def run_outcome(result: CommandResult, *, dryrun: bool = False) -> str | None:
     """
     if result.mode != "server" or result.status is not None or result.exit_code is None:
         return None
-    totals = [line.strip() for line in result.stdout.splitlines() if _CONSOLE_TOTALS_RE.match(line.strip())]
+    return outcome_line(result.exit_code, result.stdout, result.failures, dryrun=dryrun)
+
+
+def outcome_line(exit_code: int, stdout: str, failures: Sequence[str] | None, *, dryrun: bool = False) -> str:
+    """The verdict of a robot run from its exit code and console output (server mode and `rf_report`)."""
+    totals = [line.strip() for line in stdout.splitlines() if _CONSOLE_TOTALS_RE.match(line.strip())]
     counts = totals[-1] if totals else ""
-    if result.exit_code == 0 and not result.failures:
+    if exit_code == 0 and not failures:
         if dryrun:
             return f"PASS (dry run: keywords and arguments resolved, nothing executed): {counts or 'no failures'}"
         return f"PASS: {counts}" if counts else "PASS"
     if not counts:
-        return (f"FAIL: robot exited with code {result.exit_code} without running tests (see stderr). "
+        return (f"FAIL: robot exited with code {exit_code} without running tests (see stderr). "
                 "Nothing passed yet.")
     return f"FAIL: {counts}. The tests do not pass yet: fix them and rerun before you report the task as done."
+
+
+# --- client-mode instructions: every client-mode response tells the agent where robotcode lives -------------------
+
+CLIENT_ENV_SENTENCE = (
+    "Use the project's robotcode: on PATH, `.venv/bin/robotcode` (`.venv\\Scripts\\robotcode.exe` on Windows) or "
+    "`uv run robotcode`. Never install or upgrade packages (no pip install, uv add or similar): if robotcode is missing "
+    f"or older than {MIN_ROBOTCODE}, stop and tell the user."
+)
+CLIENT_RUN_REPORT = (
+    "Then call `rf_report` with its exit_code and complete output (operation='run'): it returns the outcome, the failed "
+    "tests and hints. Do not report the run as done from your own reading of the output."
+)
+CLIENT_FAILURE_DIAGNOSE = "If the command fails, pass its output to `rf_diagnose`."
+
+
+def client_instruction(*parts: str) -> str:
+    """A client-mode instruction: run `shell_command` in your shell, the environment sentence, then `parts`."""
+    return " ".join(("Run `shell_command` locally in your own shell.", CLIENT_ENV_SENTENCE, *parts))
 
 
 ANALYZE_CLEAN_NOTE = ("Clean analysis checks keyword names and arguments only; it does not run anything. After "
@@ -395,11 +420,53 @@ class CliRunner:
         environments: EnvironmentResolver | None = None,
     ) -> None:
         self.config = config
-        self.hint_engine = hint_engine or HintEngine(
-            hints_file=config.resolve_hints_file()
-        )
+        # An injected engine overrides the per-project lookup (hints_for); normally each call's project decides.
+        self._hint_override = hint_engine
+        self._builtin_hints = HintEngine(hints_file=None)
+        self._hint_engines: dict[str, tuple[tuple[int, int], HintEngine]] = {}
+        self._hint_warned: set[tuple[str, int, int]] = set()
         self.environments = environments or EnvironmentResolver()
         self._settings: dict[tuple[Any, ...], ProjectSettings] = {}
+
+    def _hints_file_key(self, root: str | Path | None) -> tuple[Path, tuple[int, int]] | None:
+        path = self.config.resolve_hints_file(root)
+        if path is None:
+            return None
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return path, (stat.st_mtime_ns, stat.st_size)
+
+    def hints_for(self, root: str | Path | None) -> HintEngine:
+        """The hint engine of the call's project: `--hints-file`, else `<root>/.robotframework/hints.toml`, else the
+        built-in rules. Cached per file version (mtime, size), so an edited file applies on the next call."""
+        if self._hint_override is not None:
+            return self._hint_override
+        found = self._hints_file_key(root)
+        if found is None:
+            return self._builtin_hints
+        path, version = found
+        cached = self._hint_engines.get(str(path))
+        if cached is None or cached[0] != version:
+            cached = (version, HintEngine(hints_file=path))
+            self._hint_engines[str(path)] = cached
+        return cached[1]
+
+    def hints_warning(self, root: str | Path | None) -> str | None:
+        """The load errors of the call's hints file, once per file version (the first call that uses it)."""
+        if self._hint_override is not None:
+            return None
+        found = self._hints_file_key(root)
+        if found is None:
+            return None
+        path, version = found
+        errors = self.hints_for(root).load_errors
+        key = (str(path), *version)
+        if not errors or key in self._hint_warned:
+            return None
+        self._hint_warned.add(key)
+        return f"Custom hints in {path} were not loaded completely: " + "; ".join(errors)
 
     def robotcode_command(self, cmd: Sequence[str], root: Path) -> tuple[list[str], ProjectEnvironment]:
         """Replace a leading `robotcode` with the command of the environment resolved for `root`."""
@@ -825,12 +892,7 @@ class CliRunner:
                     shell=effective_shell,
                     stdin_lines=stdin_lines,
                 ),
-                instruction=(
-                    "Execute `shell_command` locally on the client machine using your terminal/shell tool. "
-                    "If 'robotcode' is installed in a local uv virtualenv and not on global PATH, prefix with 'uv run ' "
-                    "(e.g., 'uv run robotcode ...'). "
-                    "If the command fails or returns an error, pass the error output to `rf_diagnose`."
-                ),
+                instruction=client_instruction(CLIENT_FAILURE_DIAGNOSE),
             )
 
         resolved_root = self.config.resolve_root(root)
@@ -889,7 +951,7 @@ class CliRunner:
                 parsed_data is None and outcome.returncode != 0
             )
         if failed:
-            hints = self.hint_engine.diagnose(
+            hints = self.hints_for(resolved_root).diagnose(
                 HintContext(
                     keyword=hint_keyword or " ".join(cmd_list[:4]),
                     error_text="\n".join(failures) if failures else combined_output,
@@ -906,7 +968,7 @@ class CliRunner:
             data=parsed_data,
             failures=failures,
             hints=hints,
-            warning=environment.warning,
+            warning=" ".join(w for w in (environment.warning, self.hints_warning(resolved_root)) if w) or None,
         )
         self._truncate(result)
         return result

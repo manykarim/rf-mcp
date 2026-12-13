@@ -186,15 +186,21 @@ _ROUTING = """\
 | run tests | rf_run with by_longname or tags |
 | an existing test fails | rf_debug on its longname, not the REPL; several probes per send |
 | explore a page or API, write a new test | rf_repl |
-{ui_row}{bdd_row}| an error the attached hints do not explain | rf_diagnose |
-
+{ui_row}{bdd_row}{diag_row}
 ## Authoring loop
 {steps}
-
+{client_block}
 Done only when rf_analyze is clean and rf_run passes. Stop the sessions you started, or say which are still open.
 
 Rules: select tests by the longname from rf_discover, never by a single file path; read rf_analyze diagnostics before every run.
 """
+
+_DIAG_ROW_SERVER = "| an error the attached hints do not explain | rf_diagnose |\n"
+_DIAG_ROW_CLIENT = "| output of a command you ran | rf_report |\n"
+_CLIENT_BLOCK = (
+    "\nClient mode: run each shell_command with the project's robotcode (.venv or uv run); never install packages. "
+    "Call rf_report after every rf_run command and after a failed send.\n"
+)
 
 _READ_ROW = (
     "| read specs, docs, robot.toml, resources, tests | rf_discover action=read, all paths/globs "
@@ -245,6 +251,8 @@ def build_server_instructions(
         read_row=_READ_ROW if mode == "server" else "",
         ui_row=_UI_ROW if "rf-locators" in names else "",
         bdd_row=_BDD_ROW if "rf-bdd" in names else "",
+        diag_row=_DIAG_ROW_CLIENT if mode == "client" else _DIAG_ROW_SERVER,
+        client_block=_CLIENT_BLOCK if mode == "client" else "",
         steps="\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1)),
     )
     official_roots = set(load_official_skills(config.official_skills).skills_dirs.values())

@@ -200,3 +200,52 @@ def test_an_older_rf_mcp_earlier_on_path_is_not_named(tmp_path: Path, monkeypatc
     assert ac._rf_mcp_by_path_or_name() == str(exe)
     monkeypatch.setattr(ac, "_same_version_on_path", lambda found: True)
     assert ac._rf_mcp_by_path_or_name() == "rf-mcp"
+
+
+# --- secure-remote-http 5.3/5.4: --token-env refers to the token, never writes it ---------------
+
+
+def test_token_env_project_entries_refer_to_the_variable(tmp_path: Path) -> None:
+    report = generate_agent_mcp_configs(agent="all", root=tmp_path, url=URL, token_env="RF_MCP_TOKEN")
+    claude = json.loads(report["claude"]["content"])["mcpServers"]["rf-mcp"]
+    assert claude["headers"] == {"Authorization": "Bearer ${RF_MCP_TOKEN}"}
+    codex = tomlkit.parse(report["codex"]["content"])["mcp_servers"]["rf-mcp"]
+    assert codex["bearer_token_env_var"] == "RF_MCP_TOKEN" and codex["url"] == URL
+    opencode = json.loads(report["opencode"]["content"])["mcp"]["rf-mcp"]
+    assert opencode["headers"] == {"Authorization": "Bearer {env:RF_MCP_TOKEN}"}
+    for agent in ("copilot", "agy"):
+        assert "Authorization: Bearer <value of RF_MCP_TOKEN>" in report[agent]["message"]
+        assert "headers" not in report[agent]["content"]
+
+
+def test_token_env_never_writes_a_token_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RF_MCP_TOKEN", "super-secret-value")
+    generate_agent_mcp_configs(agent="all", root=tmp_path, url=URL, token_env="RF_MCP_TOKEN", write_files=True)
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert "super-secret-value" not in path.read_text(encoding="utf-8")
+    assert "${RF_MCP_TOKEN}" in (tmp_path / ".mcp.json").read_text(encoding="utf-8")
+
+
+def test_token_env_user_scope_commands(home: Path, monkeypatch) -> None:
+    monkeypatch.setattr(ac.shutil, "which", lambda name: f"/stub/{name}")
+    rec = Recorder()
+    report = generate_agent_mcp_configs(agent="all", scope="user", url=URL, token_env="TEAM_TOKEN", write_files=True,
+                                        run=rec)
+    header = "Authorization: Bearer ${TEAM_TOKEN}"
+    assert ["claude", "mcp", "add", "--scope", "user", "--transport", "http", "--header", header, "rf-mcp", URL] in rec.calls
+    assert ["codex", "mcp", "add", "rf-mcp", "--url", URL, "--bearer-token-env-var", "TEAM_TOKEN"] in rec.calls
+    assert ["copilot", "mcp", "add", "--transport", "http", "--header", header, "rf-mcp", URL] in rec.calls
+    assert ["opencode", "mcp", "add", "--global", "rf-mcp", "--url", URL, "--header",
+            "Authorization=Bearer {env:TEAM_TOKEN}"] in rec.calls
+    assert "<value of TEAM_TOKEN>" in report["agy"]["message"]
+    assert "<value of TEAM_TOKEN>" in report["copilot"]["message"]
+
+
+def test_token_env_needs_a_url_and_a_valid_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(ValueError, match="needs --url"):
+        generate_agent_mcp_configs(agent="claude", root=tmp_path, token_env="RF_MCP_TOKEN")
+    with pytest.raises(ValueError, match="not an environment variable name"):
+        generate_agent_mcp_configs(agent="claude", root=tmp_path, url=URL, token_env="RF MCP")
+    assert run_onboarding_cli(["init", "--agent", "claude", "-r", str(tmp_path), "--token-env", "X"]) == 2
+    assert "needs --url" in capsys.readouterr().err

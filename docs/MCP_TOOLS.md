@@ -28,6 +28,7 @@ JSON array string, a Python list string or a comma-separated string.
 | [`rf_repl`](#rf_repl) | exploring a library, page or API, or authoring a new test, with no existing test in play |
 | [`rf_debug`](#rf_debug) | an existing test fails or behaves unexpectedly |
 | [`rf_diagnose`](#rf_diagnose) | a keyword, REPL statement or run failed and the attached hints did not help, or in client mode with the output of a local robotcode run |
+| [`rf_report`](#rf_report) | you ran a client-mode command from rf_run in your shell (always), or an rf_repl/rf_debug send that failed |
 
 ### `rf_discover`
 
@@ -48,6 +49,7 @@ Annotations: read-only.
 | `include_values` | boolean | `true` | action='metadata': include the values. |
 | `verbose` | boolean | `false` | Return robotcode's full items instead of longname/source/tags. |
 | `paths` | list of string |  | Files or folders relative to root; default: the robot.toml `paths`. |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
 
@@ -65,6 +67,7 @@ Annotations: none.
 | `filter_glob` | string |  | Glob of files to analyze, e.g. 'tests/**/*.robot'. |
 | `collect_unused` | boolean | `false` | Also report unused keywords and variables. |
 | `files` | object of string |  | Server mode: {relative path: content} written into the root before the call (remote runners). |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
 
@@ -79,6 +82,7 @@ Annotations: read-only.
 | `action` | `lib` \| `keywords` \| `keyword` | `keywords` | keywords: list matching keywords; keyword: one keyword's signature and doc; lib: library overview. |
 | `library` | string |  | Library name (Browser, Collections) or a .resource/.py path. |
 | `pattern` | list of string |  | Keyword name or name fragments; several are matched with OR, e.g. ['upload', 'file', 'attach']. |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
 
@@ -104,6 +108,7 @@ Annotations: open world.
 | `dryrun` | boolean | `false` | Check keywords and arguments without executing (--dryrun). |
 | `paths` | list of string |  | Files or folders relative to root; default: the robot.toml `paths`. |
 | `files` | object of string |  | Server mode: {relative path: content} written into the root before the call (remote runners). |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 | `timeout_seconds` | integer | `180` | Stop the run, with all its processes, after this many seconds. |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
@@ -112,7 +117,7 @@ Common parameters: `root`, `profile`, `target`, `shell`.
 
 Use when asked 'why did X fail?' or anything about the last run - call it first; never read or grep output.xml. 'summary'/'show' list results, 'log' shows a test's keyword log (failed_only, search, level, max_depth; extract_dir saves screenshots), 'stats' groups by tag or suite, 'diff' compares with `baseline`, 'merge' combines a pinned full run with reruns. Mistake to avoid: passing a result file anywhere but output_path.
 
-Annotations: read-only.
+Annotations: none.
 
 | parameter | type | default | description |
 | --- | --- | --- | --- |
@@ -136,6 +141,7 @@ Annotations: read-only.
 | `baseline` | string |  | action='diff': the older result file to compare against. |
 | `only` | list of string |  | action='diff': new-failures, new-passes, status-changes, added and/or removed. |
 | `merge_inputs` | list of string |  | action='merge': result files, the full run first, then the reruns. |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
 
@@ -161,6 +167,7 @@ Annotations: destructive, open world.
 | `idle_timeout_minutes` | integer |  | Minutes of inactivity after which the session ends itself. |
 | `stop_scope` | `id` \| `project` \| `all` | `id` | For action='stop': this session ('id'), all sessions of the project, or all. |
 | `files` | object of string |  | Server mode: {relative path: content} written into the root before the call (remote runners). |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
 
@@ -192,6 +199,7 @@ Annotations: open world.
 | `idle_timeout_minutes` | integer |  | Minutes of inactivity after which the session ends itself. |
 | `stop_scope` | `id` \| `project` \| `all` | `id` | For action='stop': this session ('id'), all sessions of the project, or all. |
 | `files` | object of string |  | Server mode: {relative path: content} written into the root before the call (remote runners). |
+| `container` | string |  | Client mode: run the command in this running container: 'name', 'podman:name' or 'wsl-docker:name'; `root` is then the project folder inside it (default --container-root). |
 
 Common parameters: `root`, `profile`, `target`, `shell`.
 
@@ -208,6 +216,22 @@ Annotations: read-only.
 | `arguments` | list of string |  | The keyword's arguments, if not part of `keyword`. |
 | `libraries` | list of string |  | Imported libraries, e.g. ['Browser']. |
 | `max_hints` | integer | `3` | Maximum number of hints. |
+
+Common parameters: `root`.
+
+### `rf_report`
+
+Use when you ran a client-mode command from rf_run in your shell (always), or an rf_repl/rf_debug send that failed. Send its exit_code and complete output: the server returns what server mode would - the outcome line, the failed tests, recovery hints and the nudge after repeated failures. The output is not echoed back. Mistake to avoid: reporting a run as done from your own reading of the output instead of calling rf_report.
+
+Annotations: read-only.
+
+| parameter | type | default | description |
+| --- | --- | --- | --- |
+| `exit_code` | integer | required | Exit code of the command you ran. |
+| `output` | string | required | The command's complete output (stdout and stderr), as printed. |
+| `operation` | `run` \| `repl` \| `debug` | `run` | Which tool's command you ran: run (rf_run), repl (rf_repl send) or debug (rf_debug send). |
+| `command` | string |  | The command you ran, as returned in shell_command. |
+| `session_id` | string |  | Session id returned by action='start'. |
 
 Common parameters: `root`.
 

@@ -9,6 +9,7 @@ Entries carry no project path: the server finds the project root and environment
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,28 @@ CODEX_NOTES = (
 )
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
+
+# How each agent's config refers to an environment variable in an HTTP header (checked against the docs, 2026-12):
+# Claude Code `.mcp.json` and user entries expand `${NAME}`; OpenCode expands `{env:NAME}`; Copilot CLI's
+# `mcp-config.json` expands `${NAME}`; Codex reads the token from `bearer_token_env_var`. VS Code's `.vscode/mcp.json`
+# (`servers`) and Antigravity document no reference in headers, so for them `init` prints the header to add.
+TOKEN_ENV_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _dollar_ref(name: str) -> str:
+    return "${" + name + "}"
+
+
+def _bearer(reference: str) -> str:
+    return f"Bearer {reference}"
+
+
+def manual_header_message(token_env: str) -> str:
+    return (
+        f"This agent's config cannot refer to an environment variable in a header: add the header "
+        f"`Authorization: Bearer <value of {token_env}>` to the rf-mcp entry by hand, or set it in the agent's UI. "
+        "Keep the token out of files you commit."
+    )
 
 
 def _run(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -187,7 +210,8 @@ def _merge_json(target: Target, path: Path, map_key: str, entry: dict[str, Any])
 
 
 def _merge_codex_toml(
-    target: Target, path: Path, command: str, args: list[str], url: str | None, env: Mapping[str, str]
+    target: Target, path: Path, command: str, args: list[str], url: str | None, env: Mapping[str, str],
+    token_env: str | None = None,
 ) -> None:
     target.path = path
     try:
@@ -202,6 +226,8 @@ def _merge_codex_toml(
     table = tomlkit.table()
     if url:
         table["url"] = url
+        if token_env:
+            table["bearer_token_env_var"] = token_env
     else:
         table["command"] = command.replace("\\", "/")
         table["args"] = [a.replace("\\", "/") for a in args]
@@ -224,15 +250,18 @@ def _stdio_entry(command: str, args: list[str], env: Mapping[str, str], **extra:
 
 def project_targets(
     agent: str, ws_root: Path, command: str, args: list[str], url: str | None,
-    env: Mapping[str, str] = DEFAULT_ENV,
+    env: Mapping[str, str] = DEFAULT_ENV, token_env: str | None = None,
 ) -> list[Target]:
     t = Target(agent)
     entry: dict[str, Any]
+    auth = bool(url and token_env)
     if agent == "claude":
         entry = {"type": "http", "url": url} if url else _stdio_entry(command, args, env, type="stdio")
+        if auth:
+            entry["headers"] = {"Authorization": _bearer(_dollar_ref(token_env or ""))}
         _merge_json(t, ws_root / ".mcp.json", "mcpServers", entry)
     elif agent == "codex":
-        _merge_codex_toml(t, ws_root / ".codex" / "config.toml", command, args, url, env)
+        _merge_codex_toml(t, ws_root / ".codex" / "config.toml", command, args, url, env, token_env if auth else None)
     elif agent == "agy":
         entry = {"url": url} if url else _stdio_entry(command, args, env)
         _merge_json(t, ws_root / ".gemini" / "settings.json", "mcpServers", entry)
@@ -247,37 +276,50 @@ def project_targets(
     elif agent == "opencode":
         entry = ({"type": "remote", "url": url} if url
                  else {"type": "local", "command": [command, *args], "environment": dict(env)})
+        if auth:
+            entry["headers"] = {"Authorization": _bearer("{env:" + (token_env or "") + "}")}
         _merge_json(t, ws_root / "opencode.json", "mcp", entry)
+    if auth and agent in ("agy", "copilot") and token_env:
+        t.message = " ".join(m for m in (t.message, manual_header_message(token_env)) if m)
     return [t]
 
 
 def user_targets(
-    agent: str, command: str, args: list[str], url: str | None, env: Mapping[str, str] = DEFAULT_ENV
+    agent: str, command: str, args: list[str], url: str | None, env: Mapping[str, str] = DEFAULT_ENV,
+    token_env: str | None = None,
 ) -> list[Target]:
     env_flags = [f"{k}={v}" for k, v in env.items()]
+    name = token_env if url and token_env else None
+    # The commands run as argument lists, never through a shell, so `${NAME}` reaches the agent's config unexpanded.
+    dollar_header = ["--header", "Authorization: " + _bearer(_dollar_ref(name))] if name else []
     if agent == "claude":
-        cmd = (["claude", "mcp", "add", "--scope", "user", "--transport", "http", SERVER_NAME, url] if url else
+        cmd = (["claude", "mcp", "add", "--scope", "user", "--transport", "http", *dollar_header, SERVER_NAME, url]
+               if url else
                # The name goes before -e: claude's -e takes several values and would swallow it.
                ["claude", "mcp", "add", "--scope", "user", SERVER_NAME, *[x for f in env_flags for x in ("-e", f)],
                 "--", command, *args])
         return [Target("claude", command=cmd)]
     if agent == "codex":
-        cmd = (["codex", "mcp", "add", SERVER_NAME, "--url", url] if url else
+        token_flags = ["--bearer-token-env-var", name] if name else []
+        cmd = (["codex", "mcp", "add", SERVER_NAME, "--url", url, *token_flags] if url else
                ["codex", "mcp", "add", SERVER_NAME, *[x for f in env_flags for x in ("--env", f)], "--", command, *args])
         return [Target("codex", command=cmd)]
     if agent == "agy":
         cmd = (["agy", "mcp", "add", SERVER_NAME, url] if url else
                ["agy", "mcp", "add", *[x for f in env_flags for x in ("-e", f)], SERVER_NAME, command, *args])
-        return [Target("agy", command=cmd)]
+        return [Target("agy", command=cmd, message=manual_header_message(name) if name else None)]
     if agent == "copilot":
         vscode: dict[str, Any] = {"name": SERVER_NAME, "type": "http", "url": url} if url else {
             "name": SERVER_NAME, "type": "stdio", "command": command, "args": args, "env": dict(env)}
-        cli = (["copilot", "mcp", "add", "--transport", "http", SERVER_NAME, url] if url else
+        cli = (["copilot", "mcp", "add", "--transport", "http", *dollar_header, SERVER_NAME, url] if url else
                ["copilot", "mcp", "add", *[x for f in env_flags for x in ("--env", f)], SERVER_NAME, "--", command,
                 *args])
-        return [Target("copilot", command=["code", "--add-mcp", json.dumps(vscode)]), Target("copilot-cli", command=cli)]
+        vscode_target = Target("copilot", command=["code", "--add-mcp", json.dumps(vscode)],
+                               message=manual_header_message(name) if name else None)
+        return [vscode_target, Target("copilot-cli", command=cli)]
     if agent == "opencode":  # `add` replaces an existing entry of the same name (checked with opencode 2.2.7)
-        cmd = (["opencode", "mcp", "add", "--global", SERVER_NAME, "--url", url] if url else
+        opencode_header = ["--header", "Authorization=" + _bearer("{env:" + name + "}")] if name else []
+        cmd = (["opencode", "mcp", "add", "--global", SERVER_NAME, "--url", url, *opencode_header] if url else
                ["opencode", "mcp", "add", "--global", SERVER_NAME, *[x for f in env_flags for x in ("--env", f)],
                 "--", command, *args])
         return [Target("opencode", command=cmd)]
@@ -309,7 +351,8 @@ def _run_cli(t: Target, run: Runner) -> None:
     proc = run([exe, *t.command[1:]])
     if proc.returncode == 0:
         t.status = "written"
-        t.message = (proc.stdout or "").strip()[-300:] or None
+        output = (proc.stdout or "").strip()[-300:]
+        t.message = " ".join(m for m in (t.message, output) if m) or None  # keep a manual-header note
     else:
         t.status = "error"
         t.message = ((proc.stderr or "") + (proc.stdout or "")).strip()[-600:]
@@ -326,12 +369,19 @@ def generate_agent_mcp_configs(
     install_kind: InstallKind | None = None,
     run: Runner = _run,
     official_skills: str | None = None,
+    token_env: str | None = None,
 ) -> dict[str, Any]:
     """Build (and with `write_files` apply) the rf-mcp entry for each selected agent.
 
     `mode` is kept for compatibility: the entry carries no `--mode`, the server defaults to `auto`.
     `official_skills` adds `RF_MCP_OFFICIAL_SKILLS` to the environment of every stdio entry.
+    `token_env` (with `url`) makes each entry send `Authorization: Bearer` with that environment variable's value, by
+    reference where the agent's config supports one, else with printed instructions; a token value is never written.
     """
+    if token_env is not None and not TOKEN_ENV_PATTERN.match(token_env):
+        raise ValueError(f"--token-env {token_env!r} is not an environment variable name")
+    if token_env and not url:
+        raise ValueError("--token-env needs --url: a stdio entry starts rf-mcp locally and sends no token")
     del mode
     ws_root = (root or Path.cwd()).expanduser().resolve()
     kind = install_kind or detect_install_kind(ws_root)
@@ -341,8 +391,8 @@ def generate_agent_mcp_configs(
 
     report: dict[str, Any] = {}
     for name in selected:
-        targets = (project_targets(name, ws_root, command, args, url, env) if scope == "project"
-                   else user_targets(name, command, args, url, env))
+        targets = (project_targets(name, ws_root, command, args, url, env, token_env) if scope == "project"
+                   else user_targets(name, command, args, url, env, token_env))
         for t in targets:
             if write_files and t.status == "preview":
                 if t.command is not None:

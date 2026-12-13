@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence
 
@@ -14,11 +15,12 @@ from robotmcp.hints import Hint, HintContext, HintEngine
 from robotmcp.runner.cli_runner import (
     CliRunner,
     _longname_flag,
+    client_instruction,
     truncate_text,
 )
 from robotmcp.runner.environment import missing_robotcode_instruction
 from robotmcp.runner.process import run_process
-from robotmcp.runner.shell_escape import build_agent_env, format_cli_command
+from robotmcp.runner.shell_escape import build_agent_env, format_cli_batch, format_cli_command
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +143,22 @@ class SessionResult(BaseModel):
         return out
 
 
+_DOT_ARG_NEEDS_QUOTES = re.compile(r"[\s'\"]")
+
+
+def quote_dot_arg(value: str) -> str:
+    """Quote one argument of a REPL dot command for robotcode's tokenizer.
+
+    robotcode splits dot-command arguments with `shlex` in POSIX mode with escapes switched off, so backslashes
+    (Windows paths) stay literal: quotes group, and adjacent quoted segments join. A value without whitespace or
+    quotes goes bare; otherwise it is double-quoted, and each `"` is written as `"'"'"` (close, a single-quoted `"`,
+    reopen).
+    """
+    if value and not _DOT_ARG_NEEDS_QUOTES.search(value):
+        return value
+    return '"' + value.replace('"', "\"'\"'\"") + '"'
+
+
 def format_dot_save_command(
     save_path: str,
     *,
@@ -148,17 +166,44 @@ def format_dot_save_command(
     append: bool = False,
     keep_failed: bool = False,
 ) -> str:
-    """Format a `.save [-a] [--keep-failed] [-t \"Name\"] <path>` REPL dot command."""
+    """Format a `.save [-a] [--keep-failed] [-t <name>] <path>` REPL dot command."""
     parts = [".save"]
     if append:
         parts.append("-a")
     if keep_failed:
         parts.append("--keep-failed")
     if test_name:
-        escaped_name = test_name.replace('"', '\\"')
-        parts.append(f'-t "{escaped_name}"')
-    parts.append(save_path)
+        parts.extend(["-t", quote_dot_arg(test_name)])
+    parts.append(quote_dot_arg(save_path))
     return " ".join(parts)
+
+
+SESSION_STOP = "When the work is done, also after a failure, stop the session with rf_{kind} action='stop' and its id."
+REPL_NEEDS_LIVE_SHELL = (
+    "A REPL session needs a shell that keeps background processes alive between commands; if a later command says "
+    "`No session '<id>' is open`, write the steps into a `.robot` file and use `rf_run` instead."
+)
+DEBUG_FALLBACK_RULE = (
+    "Use `fallback_command` only after the start failed with `Can't create the files of the session`, or a command for "
+    "this session said `No session '<id>' is open`; before giving up on a session id, check it with "
+    "`robotcode session list`. `fallback_command` is a one-shot run that prints the stop location, source and "
+    "variables, then ends. Report only what its output shows; do not start servers, detach processes or otherwise "
+    "escape the sandbox to keep a session alive."
+)
+SEND_FAILURE_REPORT = (
+    "If it fails (exit code 1), call `rf_report` with operation='{kind}', its exit_code and output for the hints."
+)
+
+
+def session_client_instruction(kind: str, action: str, *, has_fallback: bool = False) -> str:
+    """The client-mode instruction of a `robotcode session` command, by session kind and action."""
+    if action == "start":
+        parts = [DEBUG_FALLBACK_RULE] if has_fallback else ([REPL_NEEDS_LIVE_SHELL] if kind == "repl" else [])
+        return client_instruction(*parts, SESSION_STOP.format(kind=kind))
+    if action == "send":
+        live = [REPL_NEEDS_LIVE_SHELL] if kind == "repl" else []
+        return client_instruction(*live, SEND_FAILURE_REPORT.format(kind=kind))
+    return client_instruction()
 
 
 class SessionRunner:
@@ -171,10 +216,7 @@ class SessionRunner:
         hint_engine: HintEngine | None = None,
     ) -> None:
         self.config = config
-        self.hint_engine = hint_engine or HintEngine(
-            hints_file=config.resolve_hints_file()
-        )
-        self.cli_runner = cli_runner or CliRunner(config, self.hint_engine)
+        self.cli_runner = cli_runner or CliRunner(config, hint_engine)
         self._single_sends: dict[str, int] = {}  # REPL session id -> passed one-line sends in a row
         self._session_roots: set[Path] = set()  # every root a session was started in, stopped on shutdown
 
@@ -471,21 +513,7 @@ class SessionRunner:
 
         if mode == "client":
             effective_shell = shell or self.config.default_shell
-            if fallback_command:
-                client_instruction = (
-                    "Run `shell_command` locally to drive the `robotcode session`. Only if your shell kills "
-                    "background processes between commands (the next call says `No session '<id>' is open`), run "
-                    "`fallback_command` once instead: it is a one-shot run that prints the stop location, source and "
-                    "variables, then ends. Report only what its output shows; do not start servers, detach "
-                    "processes or otherwise escape the sandbox to keep a session alive."
-                )
-            else:
-                client_instruction = (
-                    "Run `shell_command` locally to drive the `robotcode session`. A REPL session needs a shell "
-                    "that keeps background processes alive between commands; if `send` says `No session '<id>' is "
-                    "open`, write the steps into a `.robot` file and use `rf_run` instead. "
-                    "On any keyword failure (exit code 1), call `rf_diagnose` with the output."
-                )
+            instruction_text = session_client_instruction(kind, action, has_fallback=bool(fallback_command))
             return SessionResult(
                 mode="client",
                 kind=kind,
@@ -495,7 +523,7 @@ class SessionRunner:
                 shell_command=format_cli_command(cmd_list, shell=effective_shell),
                 fallback_command=fallback_command,
                 one_shot=True if fallback_command else None,
-                instruction=client_instruction,
+                instruction=instruction_text,
             )
 
         resolved_root = self.config.resolve_root(root)
@@ -591,7 +619,7 @@ class SessionRunner:
             or "[ FAIL ]" in output_text
             or "[ ERROR ]" in output_text
         ):
-            hints = self.hint_engine.diagnose(
+            hints = self.cli_runner.hints_for(resolved_root).diagnose(
                 HintContext(keyword=hint_keyword or action, error_text=output_text or stderr),
                 kind="runtime",
             )
@@ -627,7 +655,7 @@ class SessionRunner:
             sessions=sessions_list,
             command=cmd_list,
             hints=hints,
-            warning=environment.warning,
+            warning=" ".join(w for w in (environment.warning, self.cli_runner.hints_warning(resolved_root)) if w) or None,
             instruction=instruction,
         )
 
@@ -679,7 +707,7 @@ class SessionRunner:
                     session_id=session_id, timeout_seconds=timeout_seconds, idle_timeout_minutes=idle_timeout_minutes,
                     root=root, profile=profile, mode_override=mode_override, shell=shell,
                 )
-                res = self._send_batch(parts, lambda part: self.run_repl("send", statement=part, **kw))
+                res = self._send_batch(parts, lambda part: self.run_repl("send", statement=part, **kw), shell)
                 return self._batching_nudge(res, statement)
         args = self.build_repl_args(
             action,
@@ -749,7 +777,7 @@ class SessionRunner:
                     session_id=session_id, timeout_seconds=timeout_seconds, idle_timeout_minutes=idle_timeout_minutes,
                     root=root, profile=profile, mode_override=mode_override, shell=shell,
                 )
-                return self._send_batch(parts, lambda part: self.run_debug("send", command=part, **kw))
+                return self._send_batch(parts, lambda part: self.run_debug("send", command=part, **kw), shell)
         run_options: dict[str, Any] = dict(
             by_longname=by_longname,
             include_tags=include_tags,
@@ -801,7 +829,9 @@ class SessionRunner:
             fallback_command=fallback,
         )
 
-    def _send_batch(self, parts: list[str], send: Callable[[str], SessionResult]) -> SessionResult:
+    def _send_batch(
+        self, parts: list[str], send: Callable[[str], SessionResult], shell: ShellKind | None = None
+    ) -> SessionResult:
         """Send the parts of a mixed REPL/debug batch in order; stop at the first part that does not pass."""
         results: list[SessionResult] = []
         for part in parts:
@@ -811,9 +841,8 @@ class SessionRunner:
                 break
         last = results[-1]
         if last.mode == "client":
-            # both supported shells (PowerShell 7+, bash) stop a `&&` chain at the first failing command
             return last.model_copy(update={
-                "shell_command": " && ".join(r.shell_command or "" for r in results),
+                "shell_command": format_cli_batch([r.command for r in results], shell=shell or self.config.default_shell),
                 "command": results[0].command,
             })
         output = "\n".join(f">>> {part.splitlines()[0]}{' ...' if chr(10) in part else ''}\n{r.output.rstrip()}"

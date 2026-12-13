@@ -176,8 +176,21 @@ def test_split_debug_batch_groups_keywords_and_isolates_debugger_commands() -> N
 
 
 def test_client_mode_debug_batch_chains_commands(tmp_path: Path) -> None:
-    res = _runner(tmp_path, mode="client").run_debug("send", session_id="debug-1", command="Log    a\n.vars --user")
-    assert res.shell_command and res.shell_command.count("session") == 2 and " && " in res.shell_command
+    res = _runner(tmp_path, mode="client").run_debug(
+        "send", session_id="debug-1", command="Log    a\n.vars --user", shell="powershell"
+    )
+    cmd = res.shell_command or ""
+    assert cmd.count("session") == 2 and " && " in cmd
+    # PowerShell 7 rejects `$env:X=...` after `&&`: the environment is set once, before the chain
+    assert cmd.count("$env:ROBOTCODE_FORCE_AI_AGENT") == 1 and cmd.index("$env:PYTHONIOENCODING") < cmd.index("&&")
+
+
+def test_client_mode_bash_batch_keeps_per_command_prefix(tmp_path: Path) -> None:
+    res = _runner(tmp_path, mode="client").run_debug(
+        "send", session_id="debug-1", command="Log    a\n.vars --user", shell="bash"
+    )
+    parts = (res.shell_command or "").split(" && ")
+    assert len(parts) == 2 and all(p.startswith("ROBOTCODE_FORCE_AI_AGENT=1 ") for p in parts)
 
 
 def test_contract_debug_batch_mixes_keywords_and_dot_commands(tmp_path: Path) -> None:

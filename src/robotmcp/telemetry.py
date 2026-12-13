@@ -11,6 +11,8 @@ from typing import Any, Iterator
 from opentelemetry import metrics, trace
 from opentelemetry.trace import Span, Status, StatusCode
 
+from robotmcp.auth import caller_identity
+
 TRACER_NAME = "rf-mcp"
 METER_NAME = "rf-mcp"
 
@@ -114,6 +116,7 @@ def record_operation(
     with tracer.start_as_current_span(full_span_name) as span:
         span.set_attribute("rf_mcp.operation", operation)
         span.set_attribute("rf_mcp.execution_mode", execution_mode)
+        span.set_attribute("enduser.id", caller_identity())
         if profile:
             span.set_attribute("rf_mcp.profile", profile)
         if attributes:

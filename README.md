@@ -106,7 +106,7 @@ example FastMCP alphas).
 
 ```bash
 rf-mcp doctor                                   # which root and environment a project gets, robotcode, skills, hints
-rf-mcp init --agent claude --url http://mcp.internal:8000/mcp --write   # connect to a remote server instead
+rf-mcp init --agent claude --url http://mcp.internal:8000/mcp --token-env RF_MCP_TOKEN --write   # connect to a remote server instead
 rf-mcp sync-skills --agent claude               # copy the skills into .claude/skills (or .agents/skills)
 ```
 
@@ -124,21 +124,25 @@ under `skipped`); pass `--force` to overwrite it.
 # Mode 1: Local stdio MCP server (default); the agent starts it in the project
 rf-mcp                                          # optional: -r /path/to/project pins the root, -p ci a profile
 
-# Mode 2: Remote Test Runner over Streamable HTTP
-rf-mcp --mode server --transport http --host 0.0.0.0 --port 8000 -r /workspace
+# Mode 2: Remote Test Runner over Streamable HTTP (needs authentication on a non-loopback address)
+RF_MCP_TOKEN=... rf-mcp --mode server --transport http --host 0.0.0.0 --port 8000 -r /workspace
 
-# Mode 3: Zero-Daemon Remote MCP Server (synthesizes client-side robotcode commands)
-rf-mcp --mode client --transport http --host 0.0.0.0 --port 8000 \
+# Mode 3: Zero-Daemon Remote MCP Server (synthesizes client-side robotcode commands); one token per developer
+rf-mcp --mode client --transport http --host 0.0.0.0 --port 8000 --tokens-file /etc/rf-mcp/tokens \
   --skills-dir /opt/robotframework-plugins   # optional: a clone of MarketSquare/robotframework-plugins
 ```
+
+An HTTP server checks the `Host` and `Origin` headers, keeps calls inside its project root, and takes a shared token,
+personal tokens or JWTs from the company identity provider. See
+[Security of HTTP servers](docs/CONFIGURATION.md#security-of-http-servers).
 
 ### Docker
 
 The images run Mode 2 with Browser, SeleniumLibrary and RequestsLibrary installed; `rf-mcp-vnc` adds a display you can watch in the browser. Mount the project at `/workspace`:
 
 ```bash
-docker run --rm --shm-size=1g -p 8000:8000 -v "$PWD:/workspace" ghcr.io/manykarim/rf-mcp
-rf-mcp init --agent claude --url http://localhost:8000/mcp --write
+docker run --rm --shm-size=1g -p 8000:8000 -e RF_MCP_TOKEN -v "$PWD:/workspace" ghcr.io/manykarim/rf-mcp
+rf-mcp init --agent claude --url http://localhost:8000/mcp --token-env RF_MCP_TOKEN --write
 ```
 
 See [docs/DOCKER.md](docs/DOCKER.md) for the VNC image and for building with other libraries.

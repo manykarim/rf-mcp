@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import sys
 from pathlib import Path
 
@@ -255,7 +256,8 @@ _PUBLISHED_ANNOTATIONS = {  # as published before require-fastmcp-4-2 moved to M
     "rf_discover": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
     "rf_doc": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
     "rf_repl": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
-    "rf_results": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "rf_report": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "rf_results": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     "rf_run": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
 }
 
@@ -268,3 +270,381 @@ async def test_tool_annotations_are_published_with_their_mcp_names(tmp_path: Pat
             if t.annotations
         }
     assert published == _PUBLISHED_ANNOTATIONS
+
+
+# --- secure-remote-http: client-mode lock and root confinement on HTTP ---
+
+
+def _no_process(monkeypatch: pytest.MonkeyPatch) -> list:
+    """Record every robotcode process start instead of running it."""
+    import robotmcp.runner.cli_runner as cr
+    import robotmcp.runner.session_runner as sr
+
+    from robotmcp.runner.process import ProcessOutcome
+
+    calls: list = []
+
+    def fake(cmd, *args, **kwargs):
+        if "stop" in cmd and "--project" in cmd:  # the server's own session cleanup at shutdown
+            return ProcessOutcome(status="ok", returncode=0, stdout="", stderr="")
+        calls.append(cmd)
+        raise AssertionError("no robotcode process may start")
+
+    monkeypatch.setattr(cr, "run_process", fake)
+    monkeypatch.setattr(sr, "run_process", fake)
+    return calls
+
+
+def _confined_project(tmp_path: Path) -> tuple[Path, ServerConfig]:
+    root = (tmp_path / "proj").resolve()
+    (root / "packages" / "web").mkdir(parents=True)
+    (root / "robot.toml").write_text('paths = ["tests"]\n', encoding="utf-8")
+    cfg = ServerConfig.from_env_and_args(
+        argv=["--transport", "http", "--mode", "server", "--root", str(root)], env={}
+    )
+    return root, cfg
+
+
+OUTSIDE_CALLS = [
+    ("rf_discover", {"action": "read", "paths": ["../secret.txt"]}, "paths"),
+    ("rf_discover", {"action": "tests", "paths": ["../other"]}, "paths"),
+    ("rf_analyze", {"paths": ["../other"]}, "paths"),
+    ("rf_run", {"paths": ["../other"]}, "paths"),
+    ("rf_run", {"outputdir": "../out"}, "outputdir"),
+    ("rf_run", {"output": "../../out.xml"}, "output"),
+    ("rf_run", {"rerunfailed": "../full.xml"}, "rerunfailed"),
+    ("rf_results", {"action": "summary", "output_path": "../x.xml"}, "output_path"),
+    ("rf_results", {"action": "diff", "baseline": "../b.xml"}, "baseline"),
+    ("rf_results", {"action": "merge", "merge_inputs": ["a.xml", "../b.xml"]}, "merge_inputs"),
+    ("rf_results", {"action": "log", "extract_dir": "../../tmp/x"}, "extract_dir"),
+    ("rf_repl", {"action": "save", "session_id": "repl-1", "save_path": "../x.robot"}, "save_path"),
+    ("rf_repl", {"action": "start", "source": "../x.resource"}, "source"),
+    ("rf_repl", {"action": "start", "variable_files": ["vars.py", "../v.py"]}, "variable_files"),
+    ("rf_debug", {"action": "start", "breakpoints": ["../x.robot:3"]}, "breakpoints"),
+    ("rf_debug", {"action": "start", "paths": ["../other"]}, "paths"),
+    ("rf_doc", {"action": "lib", "library": "../lib.py"}, "library"),
+]
+
+
+@pytest.mark.parametrize(("tool", "args", "name"), OUTSIDE_CALLS, ids=[f"{t}-{n}" for t, _, n in OUTSIDE_CALLS])
+async def test_http_path_outside_root_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, args: dict, name: str
+) -> None:
+    calls = _no_process(monkeypatch)
+    _, cfg = _confined_project(tmp_path)
+    async with Client(create_server(cfg)) as client:
+        with pytest.raises(ToolError, match=f"`{name}`"):
+            await client.call_tool(tool, args)
+    assert calls == []
+
+
+async def test_http_root_outside_startup_root_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _no_process(monkeypatch)
+    _, cfg = _confined_project(tmp_path)
+    async with Client(create_server(cfg)) as client:
+        with pytest.raises(ToolError, match="`root`"):
+            await client.call_tool("rf_discover", {"action": "read", "root": str(tmp_path), "paths": ["x"]})
+        with pytest.raises(ToolError, match="`root`"):
+            await client.call_tool("rf_run", {"root": str(tmp_path / "elsewhere"), "files": {"x.robot": "x"}})
+    assert calls == []
+    assert not (tmp_path / "elsewhere" / "x.robot").exists()
+
+
+async def test_http_keyword_breakpoint_and_library_name_pass(tmp_path: Path) -> None:
+    from robotmcp.guards import ToolGuards
+
+    root, cfg = _confined_project(tmp_path)
+    guards = ToolGuards(cfg)
+    guards.check("rf_debug", {"breakpoints": ["Open Login Page", "tests/a.robot:12"]})
+    guards.check("rf_doc", {"library": "Browser"})
+    guards.check("rf_run", {"root": str(root / "packages" / "web"), "outputdir": "results"})
+
+
+async def test_stdio_paths_are_not_confined(tmp_path: Path) -> None:
+    from robotmcp.guards import ToolGuards
+
+    cfg = ServerConfig.from_env_and_args(argv=["--mode", "server", "--root", str(tmp_path / "a")], env={})
+    ToolGuards(cfg).check("rf_run", {"root": str(tmp_path / "b"), "outputdir": "../../out"})
+
+
+async def test_client_mode_server_refuses_target_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _no_process(monkeypatch)
+    cfg = ServerConfig.from_env_and_args(argv=["--mode", "client", "--root", str(tmp_path)], env={})
+    async with Client(create_server(cfg)) as client:
+        for tool, args in [
+            ("rf_run", {"by_longname": ["T.A"]}),
+            ("rf_repl", {"action": "start"}),
+            ("rf_debug", {"action": "start"}),
+            ("rf_discover", {"action": "tests"}),
+            ("rf_analyze", {}),
+            ("rf_doc", {"library": "Browser"}),
+            ("rf_results", {"action": "summary"}),
+        ]:
+            with pytest.raises(ToolError, match="client mode"):
+                await client.call_tool(tool, {**args, "target": "server"})
+        res = await client.call_tool("rf_run", {"by_longname": ["T.A"]})
+        assert res.data["mode"] == "client"
+    assert calls == []
+
+
+async def test_client_mode_paths_are_not_confined_on_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _no_process(monkeypatch)
+    cfg = ServerConfig.from_env_and_args(
+        argv=["--transport", "http", "--mode", "client", "--root", str(tmp_path)], env={}
+    )
+    async with Client(create_server(cfg)) as client:
+        res = await client.call_tool("rf_run", {"root": "C:/Users/dev/shop", "outputdir": "../out"})
+    assert res.data["mode"] == "client"
+    assert "C:/Users/dev/shop" in res.data["shell_command"]
+    assert calls == []
+
+
+async def test_server_mode_still_returns_command_on_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _no_process(monkeypatch)
+    cfg = ServerConfig.from_env_and_args(argv=["--mode", "server", "--root", str(tmp_path)], env={})
+    async with Client(create_server(cfg)) as client:
+        res = await client.call_tool("rf_run", {"by_longname": ["T.A"], "target": "client"})
+    assert res.data["mode"] == "client"
+    assert calls == []
+
+
+def test_confined_server_ignores_outside_mcp_roots(tmp_path: Path) -> None:
+    from robotmcp.guards import jail_roots
+
+    root, cfg = _confined_project(tmp_path)
+    inside = root / "packages" / "web"
+    assert jail_roots(cfg, [Path("C:/Users/dev/shop") if sys.platform == "win32" else Path("/home/dev/shop"), inside]) == [inside]
+    stdio = ServerConfig.from_env_and_args(argv=["--root", str(root)], env={})
+    assert jail_roots(stdio, [tmp_path]) == [tmp_path]
+
+
+# --- fix-command-and-hint-bugs section 3: a merge with failed tests is a completed merge ---
+
+
+async def test_merge_with_failed_tests_is_completed(tmp_path: Path) -> None:
+    (tmp_path / "robot.toml").write_text('paths = ["tests"]\n', encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "shop.robot").write_text(
+        "*** Test Cases ***\nOk One\n    Log    ok\nBroken One\n    Fail    first\nBroken Two\n    Fail    second\n",
+        encoding="utf-8",
+    )
+    async with Client(create_server(ServerConfig(execution_mode="server", workspace_root=tmp_path))) as client:
+        full = await client.call_tool("rf_run", {"outputdir": "results", "output": "full.xml"})
+        assert full.data["exit_code"] == 2, full.data
+        rerun = await client.call_tool(
+            "rf_run", {"outputdir": "results", "output": "rerun1.xml", "rerunfailed": "results/full.xml"}
+        )
+        assert rerun.data["exit_code"] == 2, rerun.data
+        merged = await client.call_tool(
+            "rf_results",
+            {"action": "merge", "merge_inputs": ["results/full.xml", "results/rerun1.xml"],
+             "output_path": "results/merged.xml"},
+        )
+        data = merged.data
+        assert data["exit_code"] == 2
+        assert "Merged into 'results/merged.xml'" in data["instruction"] and "rf_results(output_path=" in data["instruction"]
+        assert "It holds 2 failed tests." in data["instruction"]
+        assert not data.get("hints")
+        assert (tmp_path / "results" / "merged.xml").is_file()
+
+        (tmp_path / "results" / "notes.xml").write_text("not a result", encoding="utf-8")
+        bad = await client.call_tool(
+            "rf_results",
+            {"action": "merge", "merge_inputs": ["results/full.xml", "results/notes.xml"],
+             "output_path": "results/merged2.xml"},
+        )
+        assert bad.data["exit_code"] == 252, bad.data
+        assert "Merged into" not in (bad.data.get("instruction") or "")
+        assert bad.data.get("hints")
+
+
+# --- central-client-mode: rf_report ---------------------------------------------------------------
+
+# Console output of a real client-mode run, as Copilot CLI reported it in the 2026-12-12 round-3 experiment.
+REPORTED_FAIL = r"""==============================================================================
+Demo
+==============================================================================
+Report Back Check                                                     | FAIL |
+MARK-c9bfdaa9
+------------------------------------------------------------------------------
+Demo                                                                  | FAIL |
+1 test, 0 passed, 1 failed
+==============================================================================
+Output: C:\Users\dev\shop\results\output.xml
+Log: C:\Users\dev\shop\results\log.html
+Report: C:\Users\dev\shop\results\report.html"""
+
+REPORTED_PASS = """==============================================================================
+Shop
+==============================================================================
+Checkout                                                              | PASS |
+------------------------------------------------------------------------------
+Login                                                                 | PASS |
+------------------------------------------------------------------------------
+Shop                                                                  | PASS |
+2 tests, 2 passed, 0 failed
+=============================================================================="""
+
+
+def _client_server(tmp_path: Path, **kwargs):
+    return create_server(ServerConfig(execution_mode="client", workspace_root=tmp_path, **kwargs))
+
+
+async def test_report_failing_run(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path)) as client:
+        res = await client.call_tool("rf_report", {"exit_code": 1, "output": REPORTED_FAIL})
+    data = res.data
+    assert data["outcome"].startswith("FAIL: 1 test, 0 passed, 1 failed.")
+    assert data["failures"] == ["Report Back Check: MARK-c9bfdaa9"]
+    assert data["reported_by_client"] is True and data["mode"] == "client"
+    assert "Report Back Check" not in json.dumps({k: v for k, v in data.items() if k != "failures"})  # no echo
+
+
+async def test_report_passing_run(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path)) as client:
+        res = await client.call_tool("rf_report", {"exit_code": 0, "output": REPORTED_PASS})
+    assert res.data["outcome"] == "PASS: 2 tests, 2 passed, 0 failed"
+    assert "failures" not in res.data and "hints" not in res.data
+
+
+async def test_report_dry_run(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path)) as client:
+        res = await client.call_tool(
+            "rf_report", {"exit_code": 0, "output": REPORTED_PASS, "command": "robotcode robot --dryrun -bl Shop"}
+        )
+    assert res.data["outcome"].startswith("PASS (dry run")
+
+
+async def test_report_failed_repl_send_gets_server_mode_hints(tmp_path: Path) -> None:
+    from robotmcp.hints import HintContext
+    from robotmcp.runner.cli_runner import CliRunner
+
+    text = "[ FAIL ] No keyword with name 'Clik' found."
+    async with Client(_client_server(tmp_path)) as client:
+        res = await client.call_tool("rf_report", {"exit_code": 1, "output": text, "operation": "repl", "command": "Clik"})
+    server_mode = CliRunner(ServerConfig(execution_mode="server", workspace_root=tmp_path)).hints_for(None).diagnose(
+        HintContext(keyword="Clik", error_text=text), kind="runtime"
+    )
+    assert [h["id"] for h in res.data["hints"]] == [h.id for h in server_mode]
+    assert res.data["hints"]
+
+
+async def test_report_streak_after_three_failing_runs(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path)) as client:
+        for _ in range(2):
+            res = await client.call_tool("rf_report", {"exit_code": 1, "output": REPORTED_FAIL})
+            assert "instruction" not in res.data
+        third = await client.call_tool("rf_report", {"exit_code": 1, "output": REPORTED_FAIL})
+    assert "Report Back Check failed in 3 runs in a row" in third.data["instruction"]
+    assert "rf_debug" in third.data["instruction"]
+
+
+async def test_report_streaks_are_per_developer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import robotmcp.server as server_module
+
+    who = {"id": "alice"}
+    monkeypatch.setattr(server_module, "caller_identity", lambda: who["id"])
+    async with Client(_client_server(tmp_path)) as client:
+        for dev in ("alice", "alice", "bob"):
+            who["id"] = dev
+            res = await client.call_tool("rf_report", {"exit_code": 1, "output": REPORTED_FAIL})
+            assert "instruction" not in res.data, dev
+        who["id"] = "alice"
+        third = await client.call_tool("rf_report", {"exit_code": 1, "output": REPORTED_FAIL})
+    assert "3 runs in a row" in third.data["instruction"]
+
+
+async def test_report_uses_the_central_hints_file(tmp_path: Path) -> None:
+    team = tmp_path / "team-hints.toml"
+    team.write_text(
+        '[[hints]]\nid = "team-mark"\ntitle = "Team rule"\nerror_pattern = "MARK-[0-9a-f]+"\n'
+        'message = "Ask the team."\nrelevance = 99\n',
+        encoding="utf-8",
+    )
+    async with Client(_client_server(tmp_path, hints_file=team)) as client:
+        res = await client.call_tool("rf_report", {"exit_code": 1, "output": REPORTED_FAIL})
+    assert res.data["hints"][0]["id"] == "team-mark"
+
+
+async def test_report_parses_the_ends_of_a_huge_output(tmp_path: Path) -> None:
+    from robotmcp.server import REPORT_HEAD_CHARS, REPORT_TAIL_CHARS
+
+    filler = ("x" * 99 + "\n") * ((REPORT_HEAD_CHARS + REPORT_TAIL_CHARS) // 100 + 30_000)
+    huge = REPORTED_FAIL.split("Demo                                                                  | FAIL |")[0] + filler + (
+        "Demo                                                                  | FAIL |\n1 test, 0 passed, 1 failed\n"
+    )
+    assert len(huge) > 5_000_000
+    async with Client(_client_server(tmp_path)) as client:
+        res = await client.call_tool("rf_report", {"exit_code": 1, "output": huge})
+    assert res.data["outcome"].startswith("FAIL: 1 test, 0 passed, 1 failed.")
+    assert "skipped" in res.data["note"]
+    assert res.data["failures"] == ["Report Back Check: MARK-c9bfdaa9"]
+
+
+async def test_client_mode_instructions_name_the_environment_report_and_stop(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path)) as client:
+        run = (await client.call_tool("rf_run", {"by_longname": ["Shop.Checkout"]})).data["instruction"]
+        repl_start = (await client.call_tool("rf_repl", {"action": "start"})).data["instruction"]
+        repl_send = (await client.call_tool("rf_repl", {"action": "send", "session_id": "repl-1",
+                                                       "statement": "Log    x"})).data["instruction"]
+        debug_start = (await client.call_tool("rf_debug", {"action": "start", "by_longname": ["Shop.Checkout"]})).data
+        debug_send = (await client.call_tool("rf_debug", {"action": "send", "session_id": "debug-1",
+                                                         "command": ".vars --user"})).data["instruction"]
+        discover = (await client.call_tool("rf_discover", {"action": "tests"})).data["instruction"]
+    for text in (run, repl_start, repl_send, debug_start["instruction"], debug_send, discover):
+        assert ".venv/bin/robotcode" in text and r".venv\Scripts\robotcode.exe" in text and "uv run robotcode" in text
+        assert "Never install or upgrade packages" in text and "pip install" in text and "2.9.0.dev230" in text
+    assert "rf_report" in run and "operation='run'" in run
+    assert "operation='repl'" in repl_send and "operation='debug'" in debug_send
+    assert "rf_repl action='stop'" in repl_start
+    debug_text = debug_start["instruction"]
+    assert "rf_debug action='stop'" in debug_text
+    assert "Can't create the files of the session" in debug_text and "No session '<id>' is open" in debug_text
+    assert "robotcode session list" in debug_text and debug_start.get("fallback_command")
+    assert "rf_diagnose" in discover
+
+
+# --- central-client-mode 4.3: the container argument -------------------------------------------
+
+
+CONTAINER_CALLS = [
+    ("rf_discover", {"action": "tests"}),
+    ("rf_analyze", {}),
+    ("rf_doc", {"library": "Browser"}),
+    ("rf_run", {"by_longname": ["Shop.Checkout"]}),
+    ("rf_results", {"action": "summary"}),
+    ("rf_repl", {"action": "start"}),
+    ("rf_debug", {"action": "start", "by_longname": ["Shop.Checkout"]}),
+]
+
+
+@pytest.mark.parametrize(("tool", "args"), CONTAINER_CALLS, ids=[t for t, _ in CONTAINER_CALLS])
+async def test_container_argument_wraps_client_commands(tmp_path: Path, tool: str, args: dict) -> None:
+    async with Client(_client_server(tmp_path, default_shell="bash")) as client:
+        res = await client.call_tool(tool, {**args, "container": "rf-shop", "root": "/work/packages/web"})
+    cmd = res.data["shell_command"]
+    assert cmd.startswith("docker exec -e 'ROBOTCODE_FORCE_AI_AGENT=1'"), cmd
+    assert "-w /work/packages/web rf-shop robotcode" in cmd and " -r " not in cmd
+
+
+async def test_container_default_workdir_and_batched_send(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path, default_shell="powershell")) as client:
+        res = await client.call_tool("rf_repl", {"action": "send", "session_id": "repl-1", "container": "wsl-docker:rf",
+                                                 "statement": "${x}=    Set Variable    1\n.vars --user"})
+    cmd = res.data["shell_command"]
+    assert cmd.count("wsl --exec docker exec") == 2 and " && " in cmd and "$env:" not in cmd
+    assert "-w /work rf robotcode" in cmd
+
+
+async def test_container_in_server_mode_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _no_process(monkeypatch)
+    async with Client(create_server(ServerConfig(execution_mode="server", workspace_root=tmp_path))) as client:
+        with pytest.raises(ToolError, match="client mode only"):
+            await client.call_tool("rf_run", {"container": "rf-shop"})
+    assert calls == []
+
+
+async def test_invalid_container_is_refused(tmp_path: Path) -> None:
+    async with Client(_client_server(tmp_path)) as client:
+        with pytest.raises(ToolError, match="container"):
+            await client.call_tool("rf_run", {"container": "--privileged"})

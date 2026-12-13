@@ -114,11 +114,17 @@ When both a user entry and a project entry named `rf-mcp` exist, the agents beha
 | Copilot in VS Code (its own agent) | both: the user and the workspace entry run side by side (measured on 2026-11-12, VS Code 1.145.2). Register it in one place only. |
 | Copilot CLI chats in VS Code | the workspace `.vscode/mcp.json` entry |
 
-To connect to a server that already runs elsewhere, pass its URL:
+To connect to a server that already runs elsewhere, pass its URL and the environment variable that holds your
+token:
 
 ```bash
-rf-mcp init --agent claude --url http://test-runner:8000/mcp --write
+rf-mcp init --agent claude --url http://test-runner:8000/mcp --token-env RF_MCP_TOKEN --write
 ```
+
+The entry refers to the variable (`${RF_MCP_TOKEN}` for Claude Code, `bearer_token_env_var` for Codex,
+`{env:RF_MCP_TOKEN}` for OpenCode); for VS Code and Antigravity `init` prints the header to add by hand. See
+[Security of HTTP servers](CONFIGURATION.md#security-of-http-servers) for shared, personal and single-sign-on
+tokens.
 
 Agents that do not read MCP resources well can get the built-in skills as files as well:
 

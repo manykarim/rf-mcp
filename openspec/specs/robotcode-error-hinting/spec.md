@@ -20,11 +20,19 @@ The system SHALL evaluate failed keyword calls, REPL statements, and test output
 - **THEN** the hinting engine returns a hint explaining that `robotcode repl` accepts test-body statements directly and shows `Import Library`, `Import Resource`, and `Import Variables` examples
 
 ### Requirement: Automatic hinting in server mode and on-demand diagnosis in client mode
-The system SHALL automatically attach matching hints to `rf_repl`, `rf_debug`, and `rf_run` responses when a failure occurs in `server` mode, and SHALL expose an `rf_diagnose` tool so agents running `robotcode` locally in `client` mode can submit error output and receive identical hints.
+The system SHALL automatically attach matching hints to `rf_repl`, `rf_debug`, and `rf_run` responses when a failure occurs in `server` mode, SHALL attach the same hints to `rf_report` responses for failed client-mode commands, and SHALL expose an `rf_diagnose` tool so agents running `robotcode` locally in `client` mode can submit error output and receive identical hints. In client mode the hint rules are the built-in ones and the server's `--hints-file`.
 
 #### Scenario: Agent diagnoses local robotcode error via remote MCP in client mode
 - **WHEN** an agent running `robotcode` locally in `client` mode encounters a failure and passes the error output and keyword name to `rf_diagnose`
 - **THEN** `rf_diagnose` returns up to 3 top-ranked `Hint` objects (`title`, `message`, `fix_examples`, `relevance`) formatted in native Robot Framework / `robotcode` syntax
+
+#### Scenario: Reported failure gets the server-mode hints
+- **WHEN** an agent reports a failed client-mode run with `rf_report` whose output holds `Element not found` from a Browser keyword
+- **THEN** the response carries the same hints a server-mode `rf_run` with that output would attach
+
+#### Scenario: Central team hints apply to reported runs
+- **WHEN** a client-mode server started with `--hints-file team-hints.toml` receives an `rf_report` whose output matches a rule in that file
+- **THEN** the response carries that rule's hint
 
 ### Requirement: Project-customizable hint rules via hints.toml
 The system SHALL load custom hint rules from `<workspace>/.robotframework/hints.toml` (or paths configured via `--hints-file` / `RF_MCP_HINTS_FILE`), allowing projects to define pattern-based hints (`error_pattern`, `keyword_pattern`, `title`, `message`, `fix_examples`, `relevance`) that merge with and can override built-in rules.
@@ -70,3 +78,18 @@ A hint rule, built-in or from `hints.toml`, SHALL be able to name skill URIs in 
 #### Scenario: Built-in links stay valid
 - **WHEN** the test suite runs against the pinned official skills package and the built-in skills
 - **THEN** every skill URI named by a built-in hint rule resolves to a file in at least one of them, and a link that resolves nowhere fails the build
+
+### Requirement: Hints come from the call's project
+In `server` mode every tool that attaches hints SHALL use the rules of the call's project: the `--hints-file` when one is configured, else `<call root>/.robotframework/hints.toml`, else the built-in rules alone. A changed `hints.toml` SHALL take effect on the next call without a restart.
+
+#### Scenario: Call into a second project
+- **WHEN** a server started in project A receives `rf_run` with `root` set to project B, and only B's `hints.toml` defines a rule for `CorpAuthExpiredError`, and a test fails with that error
+- **THEN** the response carries B's hint
+
+#### Scenario: Edited hints file
+- **WHEN** an agent adds a rule to `<root>/.robotframework/hints.toml` while the server runs, and the next `rf_repl send` fails with a matching error
+- **THEN** that response carries the new hint
+
+#### Scenario: Broken per-project hints file
+- **WHEN** the call's project has a `hints.toml` that is not valid TOML
+- **THEN** the call still returns the built-in hints, and its `warning` names the file and the parse error once until the file changes

@@ -323,9 +323,13 @@ class ProjectEnv:
         """True when rf-mcp is importable in the project env (then the server runs there, next to its libraries)."""
         return bool(self.python) and has_modules(self.interpreter, "robotmcp")
 
-    def mcp_server(self, root: Path, skills_dir: Path | None = None, env: dict[str, str] | None = None) -> dict:
-        """stdio MCP server entry: rf-mcp from the project env, else `uv run --directory <repo> rf-mcp`."""
-        flags = ["--mode", "server", "--root", str(root)]
+    def mcp_server(self, root: Path, skills_dir: Path | None = None, env: dict[str, str] | None = None,
+                   mode: str = "server") -> dict:
+        """stdio MCP server entry: rf-mcp from the project env, else `uv run --directory <repo> rf-mcp`.
+
+        `mode="client"` starts it as a central server would run: it only returns commands for the agent's shell.
+        """
+        flags = ["--mode", mode, "--root", str(root)]
         if skills_dir:
             flags += ["--skills-dir", str(skills_dir)]
         if self.serves_rf_mcp():
