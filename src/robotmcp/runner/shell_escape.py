@@ -148,6 +148,6 @@ def format_cli_batch(commands: Sequence[Sequence[str]], *, shell: ShellKind = "p
     if CURRENT_CONTAINER.get() is not None:  # each command carries its environment as `exec -e` options
         return " && ".join(format_cli_command(c, shell=shell) for c in commands)
     if shell == "powershell":
-        prefix = format_cli_command([], shell="powershell")  # just the environment assignments
-        return prefix + " && ".join(format_cli_command(c, shell="powershell", include_env=False) for c in commands)
-    return " && ".join(format_cli_command(c, shell="bash") for c in commands)
+        prefix = format_cli_command([], shell=shell)  # just the environment assignments
+        return prefix + " && ".join(format_cli_command(c, shell=shell, include_env=False) for c in commands)
+    return " && ".join(format_cli_command(c, shell=shell) for c in commands)
