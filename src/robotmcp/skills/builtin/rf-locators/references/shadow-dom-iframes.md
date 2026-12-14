@@ -4,7 +4,7 @@ Every snippet here is executed against a fixture page with open, nested and clos
 
 ## Map the page first (Browser)
 
-`Get Aria Snapshot    css=body` shows open shadow content, but each iframe only as `- iframe`, and nothing of closed shadow roots. Snapshot a frame through it: `Get Aria Snapshot    id=payframe >>> body`.
+`Get Aria Snapshot    <section locator>` shows open shadow content, but each iframe only as `- iframe`, and nothing of closed shadow roots. For a first look at a new page, `Get Aria Snapshot    css=body` shows where the hosts and frames are; then scope to the section. Snapshot a frame through it: `Get Aria Snapshot    id=payframe >>> body`.
 
 List shadow hosts and frames with their paths in one call:
 

@@ -8,6 +8,13 @@ Conditions:
   (`--cli-skill` or `RF_EVAL_CLI_SKILL_DIR`), no MCP servers.
 - `client`: rf-mcp in `--mode client`, as a central server runs it: the tools return commands, and the agent runs
   them with Bash/PowerShell. Graded on top: `rf_report` after each run, no package installs (pip/uv are guarded).
+- `mcp+sync`: like `mcp`, after `rf-mcp sync-skills` into the seeded project (the agent's skill folder).
+- `mcp@<label>` / `mcp+sync@<label>`: like `mcp` / `mcp+sync` with rf-mcp served from another checkout
+  (`--rf-mcp label=dir`, e.g. a worktree of main), so two rf-mcp versions run in one sweep (labels `mcp-<label>`,
+  `mcp-sync-<label>`).
+
+Models: `haiku`/`sonnet`/ids (claude), `cx-...` (Codex, see env.CodexModel), `or-...` (Claude Code on OpenRouter),
+`agy-<model>` (the agy CLI; MCP servers in the project's `.agents/mcp_config.json`).
 """
 
 from __future__ import annotations
@@ -24,9 +31,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import graders as G
-from .env import (ProjectEnv, claude_executable, codex_executable, codex_model, codex_oss_catalog, openrouter_claude_env,
-                  openrouter_model, openrouter_settings, project_python, resolve_model, uv_executable, without_store_apps,
-                  write_guard_shims)
+from .env import (ProjectEnv, agy_executable, agy_model, claude_executable, codex_executable, codex_model, codex_oss_catalog,
+                  openrouter_claude_env, openrouter_model, openrouter_settings, project_python, resolve_model, uv_executable,
+                  without_store_apps, write_guard_shims)
 from .fixtures import Demoshop, FixtureError, LedgerFixture, WebFixture
 from .scenarios import Scenario, SeedError, SuiteSpec, ledger_bugs
 
@@ -40,15 +47,26 @@ class Condition:
     kind: str  # "mcp" | "cli" | "client"
     skills_dir: Path | None = None
     setup: tuple[str, ...] = ()  # rf-mcp onboarding steps run in the seeded project: "sync" (sync-skills)
+    checkout: Path | None = None  # rf-mcp source tree to serve instead of this repo (`mcp@<label>`)
 
 
 SETUPS = {"mcp+sync": ("sync",)}
 CODEX_DISABLED_FEATURES = ("apps", "plugins", "browser_use", "computer_use", "image_generation", "multi_agent", "goals")
 
 
-def parse_conditions(spec: str, skills: dict[str, str]) -> list[Condition]:
+def parse_conditions(spec: str, skills: dict[str, str], rf_mcp: dict[str, str] | None = None) -> list[Condition]:
     out = []
     for item in [s.strip() for s in spec.split(",") if s.strip()]:
+        base, at, label = item.partition("@")
+        if at:
+            if base not in ("mcp", *SETUPS) or not label:
+                raise ValueError(f"unknown condition {item!r} (use mcp@<label> or mcp+sync@<label>)")
+            path = Path((rf_mcp or {}).get(label, ""))
+            if label not in (rf_mcp or {}) or not (path / "src" / "robotmcp").is_dir():
+                raise ValueError(f"condition {item!r}: pass --rf-mcp {label}=<rf-mcp checkout> (a folder with src/robotmcp)")
+            out.append(Condition(f"{base.replace('+', '-')}-{label}", "mcp", setup=SETUPS.get(base, ()),
+                                 checkout=path.resolve()))
+            continue
         if item in ("mcp", "cli"):
             out.append(Condition(item, item))
             continue
@@ -93,7 +111,8 @@ class RunContext:
 
 class Harness:
     def __init__(self, suite: SuiteSpec, out: Path, *, dry_run: bool = False, cli_skill: Path | None = None,
-                 max_turns: int | None = None, timeout: int | None = None, runs_dir: Path | None = None):
+                 max_turns: int | None = None, timeout: int | None = None, runs_dir: Path | None = None,
+                 guard: bool = False):
         self.suite = suite
         self.out = out
         self.dry_run = dry_run
@@ -105,6 +124,7 @@ class Harness:
         self.shop = Demoshop()
         self.web: WebFixture | None = None
         self.ledger: LedgerFixture | None = None
+        self.guard = guard  # pip/uv guard shims for every condition, not only cli and client
         self.shim_dir: Path | None = None
         self.env_fingerprint: str | None = None
 
@@ -141,19 +161,22 @@ class Harness:
         self.suite.seed(dest, sc, ctx)
         skipped = []
         cx = codex_model(job.model)
+        agy = agy_model(job.model)
         if cx and job.condition.kind in ("mcp", "client"):
             # Codex reads MCP servers from the trusted project's .codex/config.toml (its -c overrides were not
             # picked up for MCP servers in codex-cli 0.166)
             (dest / ".codex").mkdir(exist_ok=True)
             (dest / ".codex" / "config.toml").write_text(codex_mcp_toml(self.mcp_config(job, dest, ctx)), encoding="utf-8")
+        if agy and job.condition.kind in ("mcp", "client"):  # agy reads a project's MCP servers from here
+            (dest / ".agents").mkdir(exist_ok=True)
+            (dest / ".agents" / "mcp_config.json").write_text(json.dumps(self.mcp_config(job, dest, ctx), indent=1),
+                                                              encoding="utf-8")
         if "sync" in job.condition.setup:
-            from robotmcp.onboarding.cli import sync_skills_to_directory
-
-            skills_dirs = [job.condition.skills_dir] if job.condition.skills_dir else []
-            sync_skills_to_directory(root=dest, agent="codex" if cx else "claude", skills_dirs=skills_dirs)
+            agent = "codex" if cx else "agy" if agy else "claude"
+            self.env.sync_skills(dest, agent, job.condition.skills_dir, job.condition.checkout)
         if job.condition.kind == "cli":
             if self.cli_skill and self.cli_skill.is_dir():
-                skills = dest / (".agents" if cx else ".claude") / "skills" / "robotcode"
+                skills = dest / (".agents" if cx or agy else ".claude") / "skills" / "robotcode"
                 shutil.copytree(self.cli_skill, skills)
             elif self.dry_run:
                 skipped.append("upstream robotcode skill NOT copied: set RF_EVAL_CLI_SKILL_DIR or --cli-skill")
@@ -176,10 +199,15 @@ class Harness:
             return None
         extra = {"SHOP_SPACE": ctx.space} if self.suite.name == "demoshop" else {}
         mode = "client" if job.condition.kind == "client" else "server"
-        return {"mcpServers": {"rf-mcp": self.env.mcp_server(dest, job.condition.skills_dir, extra, mode=mode)}}
+        return {"mcpServers": {"rf-mcp": self.env.mcp_server(dest, job.condition.skills_dir, extra, mode=mode,
+                                                             checkout=job.condition.checkout)}}
 
     def command(self, job: Job, mcp_path: Path | None, dest: Path | None = None) -> list[str]:
         web = job.scenario.web
+        if agy_model(job.model):
+            # agy has no tool allow-list and ignores stdin: the prompt is the -p argument; no idle timeout of its own
+            return [agy_executable(), "--model", agy_model(job.model), "--mode", "auto", "--output-format", "stream-json",
+                    "--print-timeout", "0s", "-p", job.scenario.prompt]
         cx = codex_model(job.model)
         if cx:
             # Codex's own sandbox: writes only in the project (+ temp), network on for the API and web suites. On
@@ -318,16 +346,17 @@ class Harness:
 
     def execute(self, jobs: list[Job], parallel: int) -> list[dict] | bool:
         self.out.mkdir(parents=True, exist_ok=True)
+        if self.guard or any(j.condition.kind in ("cli", "client") for j in jobs):
+            self.shim_dir = write_guard_shims(self.out / "_guard", uv_executable(), self.env.pip_executable())
         if self.dry_run:
             print(f"dry run: {len(jobs)} runs of suite {self.suite.name!r}; project env python: "
                   f"{self.env.python or '(harness interpreter)'}; rf-mcp served from "
                   f"{'the project env' if self.env.serves_rf_mcp() else 'uv run --directory <repo>'}; "
                   "fixtures are not started (URLs below are placeholders)")
+            print(f"pip/uv guard shims: {self.shim_dir if self.guard else 'cli and client runs only'}")
             return all([self.dry(j) for j in jobs])
         if any(j.condition.kind == "cli" for j in jobs) and not (self.cli_skill and self.cli_skill.is_dir()):
             raise SystemExit("the cli condition needs the upstream robotcode skill: set RF_EVAL_CLI_SKILL_DIR or --cli-skill")
-        if any(j.condition.kind in ("cli", "client") for j in jobs):
-            self.shim_dir = write_guard_shims(self.out / "_guard", uv_executable(), self.env.pip_executable())
         self.env_fingerprint = self.env.fingerprint()
         self.start_fixtures(list({j.scenario.name: j.scenario for j in jobs}.values()))
         try:

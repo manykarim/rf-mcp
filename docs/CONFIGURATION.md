@@ -21,6 +21,7 @@ duplicate them.
 | `--port` | `RF_MCP_PORT` | `8000` | Port for `http` and `sse`. |
 | `--idle-timeout` | `RF_MCP_IDLE_TIMEOUT` | `15` | Minutes after which an unused `rf_repl` / `rf_debug` session ends itself. |
 | `--timeout` | `RF_MCP_TIMEOUT` | `60` | Seconds a session call waits before it returns `status: running` (poll with `action='wait'`). |
+| `--output-files {auto,on,off}` | `RF_MCP_OUTPUT_FILES` | `auto` | Save `rf_repl` / `rf_debug` output over 1,500 characters to `<output folder>/rf-mcp/<session>/` and return the path in `output_files`. `auto` is on for stdio only, where the agent runs on the server's machine. HTTP/SSE servers write no files unless set to `on`, even on a loopback address: a proxy may serve other machines, and saved output can hold secrets. Use `on` only when the agent reads the project through a shared folder. A stopped session's files are removed; those of sessions that ended otherwise when a session starts or stops, and at server start. |
 | `--otel-endpoint` | `RF_MCP_OTEL_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP collector URL; see [OpenTelemetry](#opentelemetry). |
 | `--otel-service-name` | `OTEL_SERVICE_NAME` | `rf-mcp` | `service.name` of exported telemetry. |
 | `--token-file` | `RF_MCP_TOKEN` (the token itself), `RF_MCP_TOKEN_FILE` | none | Shared bearer token for `http` and `sse`; the file wins over `RF_MCP_TOKEN`. See [Security of HTTP servers](#security-of-http-servers). |

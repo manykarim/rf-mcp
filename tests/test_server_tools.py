@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,23 @@ async def test_server_exposes_8_rf_tools_and_skills_resources(tmp_path: Path) ->
         )
         assert diag.data["hints_count"] >= 1
         assert "Evaluate JavaScript    ${None}    () => document.title" in diag.data["hints"][0]["fix_examples"]
+
+
+async def test_session_tools_ignore_the_retired_output_argument(tmp_path: Path) -> None:
+    # repl-output-files: `output` is no longer published; agents that still send it get the same call
+    async with Client(create_server(ServerConfig(execution_mode="client", workspace_root=tmp_path))) as client:
+        tools = {t.name: t for t in await client.list_tools()}
+        for name in ("rf_repl", "rf_debug"):
+            schema = getattr(tools[name], "input_schema", None) or tools[name].inputSchema
+            assert "output" not in schema["properties"]
+        plain = await client.call_tool("rf_repl", {"action": "send", "session_id": "repl-1", "statement": "Log    a"})
+        for value in ("full", "FULL", "concise"):
+            res = await client.call_tool("rf_repl", {"action": "send", "session_id": "repl-1", "statement": "Log    a",
+                                                     "output": value})
+            assert res.data == plain.data
+        dbg = await client.call_tool("rf_debug", {"action": "send", "session_id": "dbg-1", "command": ".where",
+                                                  "output": "full"})
+    assert dbg.data["command"][-1] == ".where"
 
 
 async def test_server_mode_end_to_end_workflow(tmp_path: Path) -> None:
@@ -287,6 +305,8 @@ def _no_process(monkeypatch: pytest.MonkeyPatch) -> list:
     def fake(cmd, *args, **kwargs):
         if "stop" in cmd and "--project" in cmd:  # the server's own session cleanup at shutdown
             return ProcessOutcome(status="ok", returncode=0, stdout="", stderr="")
+        if threading.current_thread().name == "rf-mcp-sweep":  # its sweep of saved output at start
+            return ProcessOutcome(status="error", returncode=1, stdout="", stderr="")
         calls.append(cmd)
         raise AssertionError("no robotcode process may start")
 

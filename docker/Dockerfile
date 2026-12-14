@@ -58,7 +58,13 @@ RUN apt-get update \
 RUN npx --yes playwright install-deps
 
 RUN groupadd -r appuser && useradd -r -g appuser -u 1000 -m -s /bin/bash appuser \
-    && mkdir -p /workspace && chown appuser:appuser /workspace
+    && mkdir -p /workspace && chown appuser:appuser /workspace \
+    && mkdir -m 700 /tmp/runtime-appuser && chown appuser:appuser /tmp/runtime-appuser
+
+# robotcode keeps the files of REPL and debug sessions in the user's runtime folder. Without
+# XDG_RUNTIME_DIR, platformdirs names /run/user/1000, which appuser cannot create, and every
+# rf_repl/rf_debug start fails with "Can't create the files of the session ... Permission denied".
+ENV XDG_RUNTIME_DIR=/tmp/runtime-appuser
 
 WORKDIR /app
 
@@ -76,7 +82,9 @@ ENV PATH="/app/.venv/bin:/home/appuser/.local/bin:$PATH"
 RUN uv sync --frozen --no-dev --extra otel && \
     if [ -n "$RF_LIBRARIES" ]; then uv pip install --python /app/.venv/bin/python $RF_LIBRARIES; fi && \
     if command -v rfbrowser >/dev/null; then rfbrowser init; fi && \
-    robotmcp --version && robotcode --version
+    robotmcp --version && robotcode --version && \
+    sid=$(cd /tmp && robotcode -f json session start repl --idle-timeout 1 | python -c 'import json,sys; print(json.load(sys.stdin)["id"])') && \
+    robotcode session stop "$sid"
 
 # Mount the Robot Framework project (the folder with robot.toml) here.
 VOLUME ["/workspace"]

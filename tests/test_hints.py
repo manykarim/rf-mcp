@@ -202,3 +202,90 @@ def test_robotcode_not_on_path_hint_matches_bash_and_forbids_installing() -> Non
     )
     assert hints and hints[0].id == "rf-robotcode-not-on-path"
     assert "Do not install or upgrade packages" in hints[0].message and "uv run robotcode" in hints[0].message
+
+
+# --- repl-web-exploration D7: styled inputs and exploration timeouts -------------------------
+
+STYLED_RADIO = """[ FAIL ] TimeoutError: locator.click: Timeout 10000ms exceeded.
+Call log:
+  - waiting for locator('#gendermale')
+    - locator resolved to <input value="Male" type="radio" id="gendermale" name="Gender"/>
+  - attempting click action
+    - element is visible, enabled and stable
+    - <span class="ideal-radio"></span> intercepts pointer events
+  - retrying click action"""
+OVERLAY = """[ FAIL ] TimeoutError: locator.click: Timeout 10000ms exceeded.
+Call log:
+    - <div class="modal-backdrop fade show"></div> intercepts pointer events"""
+TIMEOUT = """[ FAIL ] TimeoutError: locator.click: Timeout 10000ms exceeded.
+Call log:
+  - waiting for locator('#no-such-button')"""
+
+
+def _hint_ids(error_text: str, kind: str) -> list[str]:
+    return [h.id for h in HintEngine().diagnose(HintContext(keyword="Click    css=#gendermale", error_text=error_text),
+                                                kind=kind)]  # type: ignore[arg-type]
+
+
+def test_styled_radio_gets_the_label_text_and_force_alternatives() -> None:
+    hints = HintEngine().diagnose(HintContext(keyword="Click    css=#gendermale", error_text=STYLED_RADIO), kind="session")
+    assert hints[0].id == "browser-pointer-intercepted"
+    text = hints[0].message + " ".join(hints[0].fix_examples)
+    assert "css=label:has(#" in text and 'text="' in text and "force=True" in text and "role=radio" in text
+    assert "browser-click-intercepted" not in _hint_ids(STYLED_RADIO, "session")  # not the overlay advice as well
+
+
+def test_overlay_keeps_the_overlay_hint() -> None:
+    assert _hint_ids(OVERLAY, "runtime")[0] == "browser-click-intercepted"
+    assert "browser-pointer-intercepted" not in _hint_ids(OVERLAY, "runtime")
+
+
+def test_exploration_timeout_hint_only_for_sessions() -> None:
+    assert "browser-explore-timeout" in _hint_ids(TIMEOUT, "session")
+    assert "browser-explore-timeout" not in _hint_ids(TIMEOUT, "runtime")  # rf_run output
+    session_hint = next(h for h in HintEngine().diagnose(HintContext(keyword="Click", error_text=TIMEOUT), kind="session")
+                        if h.id == "browser-explore-timeout")
+    assert "Set Browser Timeout    3s" in session_hint.fix_examples and "saved test" in session_hint.message
+    # session output still gets the runtime rules
+    assert "browser-locator-timeout" in _hint_ids(TIMEOUT, "session")
+
+
+def test_no_builtin_hint_teaches_a_whole_page_snapshot() -> None:
+    from robotmcp.hints.builtin_rules import BUILTIN_HINT_RULES
+
+    for rule in BUILTIN_HINT_RULES:
+        text = rule.message + " ".join(rule.fix_examples)
+        assert "Get Aria Snapshot    css=body" not in " ".join(rule.fix_examples), rule.id
+        assert "css=main" not in text, rule.id
+
+
+def test_builtin_guidance_teaches_scoped_snapshots() -> None:
+    import re as _re
+
+    from robotmcp.hints.builtin_rules import BUILTIN_HINT_RULES
+
+    skills = Path(__file__).resolve().parents[1] / "src" / "robotmcp" / "skills" / "builtin"
+    texts = {str(p.relative_to(skills)): p.read_text(encoding="utf-8") for p in skills.rglob("*.md")}
+    texts.update({r.id: r.message + "\n" + "\n".join(r.fix_examples) for r in BUILTIN_HINT_RULES})
+    for name, text in texts.items():
+        assert "css=main" not in text, name
+        for m in _re.finditer(r"css=body", text):
+            around = text[max(0, m.start() - 160):m.end() + 160]
+            assert "first look" in around, (name, around)
+    locators = texts[str(Path("rf-locators") / "SKILL.md")]
+    assert 'rf_repl action="find"' in locators and "id=<form id>" in locators
+
+
+def test_builtin_guidance_teaches_searching_saved_output() -> None:
+    # repl-output-files: large output goes to files; no guidance mentions the retired `output` argument
+    from robotmcp.hints.builtin_rules import BUILTIN_HINT_RULES
+
+    skills = Path(__file__).resolve().parents[1] / "src" / "robotmcp" / "skills" / "builtin"
+    texts = {str(p.relative_to(skills)): p.read_text(encoding="utf-8") for p in skills.rglob("*.md")}
+    texts.update({r.id: r.message + "\n" + "\n".join(r.fix_examples) for r in BUILTIN_HINT_RULES})
+    for name, text in texts.items():
+        assert 'output="full"' not in text and "output='full'" not in text, name
+    locators = texts[str(Path("rf-locators") / "SKILL.md")]
+    assert "grep -n -i" in locators and "Select-String" in locators and "output_files" in locators
+    authoring = texts[str(Path("rf-robotcode") / "references" / "repl-authoring.md")]
+    assert "### Large output" in authoring and "${source}=    Get Page Source" in authoring

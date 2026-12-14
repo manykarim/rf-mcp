@@ -147,15 +147,15 @@ Common parameters: `root`, `profile`, `target`, `shell`.
 
 ### `rf_repl`
 
-Use when exploring a library, page or API, or authoring a new test, with no existing test in play. One session keeps imports and variables. A send may hold several lines: they run in order and stop at the first failure; a FOR/IF/TRY block goes in one send. Inspect with 'Get Aria Snapshot', '.kw <text>', '.doc <lib>', '.vars --user', '.imports'. 'save' writes the passing steps as a test. Mistake to avoid: Run Keywords cannot assign variables - send several lines instead.
+Use when exploring a library, page or API, or authoring a new test, with no existing test in play. One session keeps imports and variables. A send may hold several lines: they run in order and stop at the first failure; a FOR/IF/TRY block goes in one send. Inspect with 'Get Aria Snapshot' of the form or section you work in, '.kw <text>', '.doc <lib>', '.vars --user'; 'find' searches the last snapshot. Long output is saved to a file: grep it, don't read it whole. 'save' writes the passing steps as a test. Mistake to avoid: Run Keywords cannot assign variables - send several lines instead.
 
 Annotations: destructive, open world.
 
 | parameter | type | default | description |
 | --- | --- | --- | --- |
-| `action` | `start` \| `send` \| `wait` \| `status` \| `result` \| `interrupt` \| `list` \| `save` \| `stop` | `start` | start, send, wait, status, result, interrupt, list, save, stop. Edited libraries and resources load after stop and a new start. |
+| `action` | `start` \| `send` \| `find` \| `wait` \| `status` \| `result` \| `interrupt` \| `list` \| `save` \| `stop` | `start` | start, send, find, wait, status, result, interrupt, list, save, stop. Edited libraries and resources load after stop and a new start. |
 | `session_id` | string |  | Session id returned by action='start'. |
-| `statement` | string |  | action='send': one or more lines of Robot Framework steps, a FOR/IF/TRY block, or a dot command (.kw, .doc, .vars --user, .imports). |
+| `statement` | string |  | action='send': one or more lines of Robot Framework steps, a FOR/IF/TRY block, or a dot command (.kw, .doc, .vars --user, .imports). action='find': text or regex to find in the session's last snapshot. |
 | `save_path` | string |  | action='save': .robot file to write. |
 | `test_name` | string |  | action='save': name of the saved test. |
 | `append` | boolean | `false` | action='save': add the test to an existing file. |

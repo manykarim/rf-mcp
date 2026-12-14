@@ -223,10 +223,13 @@ async def test_repl_description_teaches_batching_and_inspection(tmp_path: Path) 
         ".kw",
         ".doc",
         ".vars --user",
-        ".imports",
         "Run Keywords cannot assign",
+        "'find' searches the last snapshot",
+        "saved to a file: grep it",
+        "form or section",
     ):
         assert needle in desc, needle
+    assert "css=body" not in desc and "output=" not in desc
 
 
 # --- 14.3 rf_doc accepts several patterns -------------------------------------------------------
@@ -255,6 +258,34 @@ async def test_results_accepts_path_as_output_path(tmp_path: Path) -> None:
     async with Client(_server(tmp_path)) as client:
         res = await client.call_tool("rf_results", {"action": "summary", "path": "results/saucedemo.xml"})
     assert res.data["command"][-2:] == ["-o", "results/saucedemo.xml"]
+
+
+@pytest.mark.parametrize(("tool", "args", "expected"), [
+    ("rf_repl", {"action": "send", "session_id": "repl-1", "code": "Log    hi"}, "Log    hi"),
+    ("rf_repl", {"action": "send", "session_id": "repl-1", "input": "Log    hi"}, "Log    hi"),
+    ("rf_debug", {"action": "send", "session_id": "dbg-1", "statement": ".where"}, ".where"),
+    ("rf_debug", {"action": "send", "session_id": "dbg-1", "code": ".where"}, ".where"),
+])
+async def test_session_statement_aliases(tmp_path: Path, tool: str, args: dict, expected: str) -> None:
+    # 2026-12-14 parity runs: rf_repl(input=...) / rf_repl(code=...) failed with unexpected_keyword_argument
+    async with Client(_server(tmp_path)) as client:
+        res = await client.call_tool(tool, args)
+    assert res.data["command"][-1] == expected
+
+
+async def test_doc_accepts_patterns_for_pattern(tmp_path: Path) -> None:
+    async with Client(_server(tmp_path)) as client:
+        res = await client.call_tool("rf_doc", {"action": "keywords", "library": "Browser", "patterns": ["upload", "file"]})
+    assert res.data["command"][-3:] == ["Browser", "upload", "file"]
+
+
+async def test_published_name_wins_over_its_alias(tmp_path: Path) -> None:
+    async with Client(_server(tmp_path)) as client:
+        with pytest.raises(ToolError, match="code"):
+            await client.call_tool("rf_repl", {"action": "send", "session_id": "repl-1", "statement": "Log    a", "code": "Log    b"})
+        tools = {t.name: t for t in await client.list_tools()}
+    for tool, alias in (("rf_repl", "code"), ("rf_repl", "input"), ("rf_debug", "statement"), ("rf_doc", "patterns")):
+        assert alias not in _field(tools[tool], "input_schema", "inputSchema")["properties"]
 
 
 async def test_empty_choice_arguments_mean_unset(tmp_path: Path) -> None:

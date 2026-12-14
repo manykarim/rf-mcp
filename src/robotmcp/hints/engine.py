@@ -21,8 +21,8 @@ class Hint(BaseModel):
     """Candidate skill links; the server replaces them with `skill`, the first one it serves."""
 
 
-HintKind = Literal["runtime", "static", "any"]
-HintTarget = Literal["runtime", "static"]
+HintKind = Literal["runtime", "session", "static", "any"]
+HintTarget = Literal["runtime", "session", "static"]
 
 
 def _runtime_only() -> list[HintTarget]:
@@ -33,7 +33,8 @@ class HintRule(BaseModel):
     """Declarative pattern rule matching error output, keyword name, or arguments.
 
     `applies_to` names the output kinds the rule is meant for: `runtime` (runs, REPL and
-    debug sessions, CLI errors) and/or `static` (`rf_analyze` diagnostics).
+    debug sessions, CLI errors), `session` (REPL and debug sessions only) and/or `static`
+    (`rf_analyze` diagnostics).
     """
 
     id: str
@@ -158,7 +159,8 @@ class HintEngine:
     ) -> list[Hint]:
         """Evaluate `ctx` and return up to `max_hints` top-ranked Hint objects.
 
-        `kind` restricts the rules to those meant for that output (`runtime` or `static`).
+        `kind` restricts the rules to those meant for that output (`runtime`, `static`, or `session`: REPL and
+        debug output, which gets the `runtime` rules too).
         """
         if not ctx.error_text.strip() and not ctx.keyword.strip():
             return []
@@ -184,7 +186,7 @@ class HintEngine:
         matched: list[Hint] = []
         seen_ids: set[str] = set()
         for rule in self.rules:
-            if kind != "any" and kind not in rule.applies_to:
+            if kind != "any" and kind not in rule.applies_to and not (kind == "session" and "runtime" in rule.applies_to):
                 continue
             if rule.id not in seen_ids and rule.matches(normalized_ctx):
                 matched.append(rule.to_hint())

@@ -30,12 +30,20 @@ Start options (`action="start"`): `variables` (`-v`), `variable_files` (`-V`), `
 
 Get state, pick a stable handle, act, re-check:
 
-1. State: `Get Aria Snapshot    css=body` (Browser), `Get Source` (Selenium/Appium), or an API response logged with `expected_status=any`.
+1. State: `Get Aria Snapshot` of the form or section you work in (Browser; `css=body` only for a first look at a new page, `rf_repl action="find"` for one element), `Get Source` (Selenium/Appium), or an API response logged with `expected_status=any`.
 2. Pick a stable id, role + name, or field name (see the rf-locators and rf-requests skills).
 3. Act with that handle.
 4. Re-check the state before the next step.
 
 If the user wants to watch, open the browser with `headless=False` and keep the session open.
+
+### Large output
+
+Output over 1,500 characters is saved to a file in the project's output folder (`results/rf-mcp/<session>/`), and the response keeps the first lines and names the file in `output_files`. That covers a page source (`Get Page Source`, `Get Source`, `Log Source`), an Appium element tree, a long `Evaluate JavaScript` result, an API response body or `Log Variables`.
+
+- Search the file instead of reading it whole: `grep -n -i "add to cart" <file>`, or in PowerShell `Select-String -Path <file> -Pattern "add to cart"`.
+- The REPL shows a returned value cut to 200 characters. rf-mcp saves a value in full when it is the last line of the send or assigned to a variable (`${source}=    Get Page Source`); for any other value the response says to assign it.
+- Stopping the session deletes its files.
 
 ## Authoring loop
 

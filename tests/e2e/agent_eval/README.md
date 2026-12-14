@@ -12,6 +12,12 @@ are injected bugs caught) and the process (did the agent use rf-mcp the intended
   flags grade it: `unreported_run` (a client-mode `rf_run` without a following `rf_report`) and `install` (a shell
   command that installs or upgrades packages).
   `--skills-dir` takes precedence over the built-in skills folder by folder name (`rf-robotcode`, `rf-locators`, `rf-requests`).
+- **`mcp+sync`** (label `mcp-sync`): like `mcp`, after `rf-mcp sync-skills` into the agent's skill folder.
+- **`mcp@<label>`** / **`mcp+sync@<label>`** (labels `mcp-<label>`, `mcp-sync-<label>`): like `mcp` / `mcp+sync`, with
+  rf-mcp served from another checkout given as `--rf-mcp <label>=<dir>` (a worktree of `main`, say), so one sweep
+  compares two rf-mcp versions. With rf-mcp in the project env, the server runs there with `<dir>/src` first on
+  `PYTHONPATH`, so only rf-mcp's code differs; otherwise it runs with `uv run --directory <dir> rf-mcp`.
+  `mcp+sync@<label>` syncs that checkout's skills.
 
 Every run gets its own project copy (and its own demoshop `X-Workshop-Space` / ledger user), its transcript
 (`<run>.jsonl`, stream-json), its MCP config and a `<run>.result.json`; `report.md` summarizes a results folder.
@@ -22,7 +28,7 @@ Every run gets its own project copy (and its own demoshop `X-Workshop-Space` / l
 
 | suite | scenarios | default models x conditions | needs |
 | --- | --- | --- | --- |
-| `baseline` | s1 triage+fix, s2 smoke by tag, s3 analyze without running, s4 XML authoring, s5 restful-booker CRUD, s6 SauceDemo (Browser), s7 live debug inspection | haiku, sonnet x mcp, cli (28 runs) | RequestsLibrary, Browser, internet |
+| `baseline` | s1 triage+fix, s2 smoke by tag, s3 analyze without running, s4 XML authoring, s5 restful-booker CRUD, s6 SauceDemo (Browser), ux_tricentis (Browser, exploratory: the styled multi-page form of sampleapp.tricentis.com/101, graded by rerunning `Tests.Web.Insurance`), s7 live debug inspection | haiku, sonnet x mcp, cli (32 runs) | RequestsLibrary, Browser, internet |
 | `demoshop` | t1 checkout WEB-006 authoring (graded under presets clean/stage4/buggy), t2 API+UI hybrid cart (X-Session-ID), t3 drift repair vs defect, t6 triage of 3 injected test bugs | haiku, sonnet x mcp, cli (16 runs) | clone of github.com/manykarim/ai-engineering-robotframework (main, without `.claude/`), demoshop.makrocode.de |
 | `fixtures` | fx_browser / fx_selenium (shadow DOM + iframe widgets on tests/fixtures/web), fx_api (demoshop cart API) | haiku x mcp | Browser + `rfbrowser init`, SeleniumLibrary + Chrome, RequestsLibrary |
 | `api` | api_ledger (REST), api_booker (restful-booker), api_soap, api_graphql (tests/fixtures/ledger + one bug server per injected bug) | haiku x mcp | RequestsLibrary; fastapi stack for the fixture |
@@ -34,12 +40,14 @@ uv run python -m tests.e2e.agent_eval baseline --models haiku,sonnet --condition
 uv run python -m tests.e2e.agent_eval demoshop --models haiku,sonnet --conditions mcp,cli --parallel 4 --out out/demoshop
 uv run python -m tests.e2e.agent_eval fixtures --conditions mcp:v1,mcp:v2 --skills v1=path/skills_v1 --skills v2=path/skills_v2 --reps 2 --out out/fx
 uv run python -m tests.e2e.agent_eval api --conditions mcp:v1,mcp:v2 --skills v1=... --skills v2=... --reps 3 --out out/api
+uv run python -m tests.e2e.agent_eval baseline --scenarios ux_tricentis,s6_web_author --models haiku,cx-gpt-6-luna,agy-gemini-4-hydrogen-low --conditions mcp+sync,mcp+sync@main --rf-mcp main=../rf-mcp-main --guard --reps 2 --parallel 2 --out out/before-after
 uv run python -m tests.e2e.agent_eval baseline --dry-run --out out/dry        # seed + print commands, no claude
 uv run python -m tests.e2e.agent_eval report out/baseline                     # (re)write out/baseline/report.md
 uv run python -m tests.e2e.agent_eval trim run.jsonl tests/e2e/agent_eval/recorded/run.jsonl
 ```
 
-Options: `--scenarios s1_triage_fix,s3_analyze`, `--max-turns`, `--timeout` (seconds per run), `--cli-skill <dir>`.
+Options: `--scenarios s1_triage_fix,s3_analyze`, `--max-turns`, `--timeout` (seconds per run), `--cli-skill <dir>`,
+`--rf-mcp <label>=<dir>` (for `mcp@<label>`), `--guard` (the pip/uv guard shims for every condition, see below).
 
 `.github/workflows/e2e-weekly.yml` runs the baseline suite every Sunday on Linux with `or-z-ai.glm-5.3-flash`
 (condition `mcp`, needs the `OPENROUTER_API_KEY` secret) and publishes `report.md` as the job summary; manual runs
@@ -72,6 +80,20 @@ directly instead of through its code-mode `exec`.
   wrapper removed, `Write`/`Edit` per changed file), so every grader works. `num_turns` is tool calls + 1 (codex
   exec reports no request count) and there is no cost; compare input tokens instead.
 
+### agy CLI
+
+A model named `agy-<model>` runs through `agy --model <model> --mode auto --output-format stream-json
+--print-timeout 0s -p <prompt>` (`agy-gemini-4-hydrogen-low`, the smallest Gemini model). agy ignores stdin, so the
+prompt is the `-p` argument; `RF_EVAL_AGY` overrides the executable.
+
+- `mcp`, `mcp+sync` and `client` write the rf-mcp server to the project's `.agents/mcp_config.json`; `mcp+sync` syncs
+  the skills to `.agents/skills`, and `cli` copies the robotcode skill there. agy has no tool allow-list, so its shell
+  stays available in every condition (as with Codex); use `--guard` so it cannot change the shared project env.
+- The transcript is mapped onto Claude-style calls: `call_mcp_tool` -> `mcp__<server>__<tool>`, `run_command` ->
+  `PowerShell`, file reads -> `Read`, file writes -> `Write`/`Edit`. A tool step that ends in state `ERROR` (for
+  example arguments the server rejected) is a failed call. `num_turns` is the number of finished model responses;
+  tokens come from the `result` event (thinking tokens counted as output); there is no cost.
+
 ### OpenRouter models
 
 `or-<vendor>.<model>` runs Claude Code on OpenRouter's Anthropic-compatible API (`or-z-ai.glm-5.3-flash` =
@@ -95,16 +117,17 @@ The fixtures are started once per suite run on free ports (`fixtures`: web pages
 | `RF_EVAL_CLI_SKILL_DIR` | upstream robotcode skill folder (`SKILL.md` + `references/`) for the `cli` condition |
 | `RF_EVAL_DEMOSHOP_SRC` | local checkout of the workshop repo instead of cloning (`RF_EVAL_DEMOSHOP_REPO` overrides the URL) |
 | `RF_EVAL_CACHE`, `RF_EVAL_RUNS_DIR` | clone cache (default `%TEMP%/rf-mcp-agent-eval/cache`), project copies (default `<out>/projects`) |
-| `RF_EVAL_SHOP_URL`, `RF_EVAL_CLAUDE` | demoshop URL, claude executable |
+| `RF_EVAL_SHOP_URL`, `RF_EVAL_CLAUDE`, `RF_EVAL_CODEX`, `RF_EVAL_AGY` | demoshop URL, claude / codex / agy executable |
 | `PLAYWRIGHT_BROWSERS_PATH` | passed to the MCP server (Browser library browsers, e.g. `%LOCALAPPDATA%\ms-playwright`) |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | OpenRouter access for `or-` and `cx-or-` models (else read from `.env`; base URL default `https://openrouter.ai/api/v1`) |
 
-All runs of a suite share one project environment. Shell agents (`cli`) therefore get `uv` / `pip` shims first on
-PATH (`<out>/_guard/`) that refuse `uv sync|add|remove|lock|venv`, `uv pip install|uninstall|sync` and
+All runs of a suite share one project environment. Shell agents (`cli`, `client`, and every condition with
+`--guard`) therefore get `uv` / `pip` shims first on PATH (`<out>/_guard/`) that refuse `uv sync|add|remove|lock|venv`, `uv pip install|uninstall|sync` and
 `pip install|uninstall`; everything else is forwarded. The harness also fingerprints the environment (`uv pip freeze`)
 when the sweep starts: a run that leaves it changed gets `env_changed: true`, and later runs are skipped
 (`exit: "env_changed"`) instead of being paid for in a broken environment. (2026-11-06: one `uv sync` by a Haiku
-CLI run synced the shared demoshop venv to the workshop lockfile and uninstalled rf-mcp mid-sweep.)
+CLI run synced the shared demoshop venv to the workshop lockfile and uninstalled rf-mcp mid-sweep; 2026-12-14: agy
+ran `uv add pypdf` in an `mcp+sync` run, which is why Codex and agy sweeps should use `--guard`.)
 
 Reference machine: `RF_EVAL_BASELINE_PYTHON=C:\rflab\base\.venv\Scripts\python.exe`,
 `RF_EVAL_DEMOSHOP_PYTHON=C:\rflab\ws\venv\Scripts\python.exe`, `RF_MCP_COOKBOOK_PYTHON=C:\rflab\fx\venv\Scripts\python.exe`,
@@ -419,6 +442,144 @@ The new s5 prompt passed for GLM and DeepSeek through both harnesses (4/4, `or-s
 | 5 | s5 creates a booking, reads it back by id and asserts only data the test created | the old prompt "Read a booking" let GPT-6-Luna assert public booking 2 ("Eric Smith"); other users had changed it before the grader's run |
 | 6 | process flag `unverified`: a `.robot`/`.resource` file was written and no run passed after the last write (dry runs and `files` on `rf_analyze` do not count) | flags 12/12 Qwen authoring failures; the final text is no reliable signal |
 | 7 | list arguments accept Python list text (`"['A.A']"`); an empty value (`""`, `"[]"`, `"{}"`, `"null"`, `[]`, `{}`) means unset for every argument (replaces change 2) | Qwen: 5 `by_longname` as Python list text, `rerunfailed="[]"` 3 times, `files=""` and `output=[]` failing validation; DeepSeek: `profile`, `root`, `output`, `rerunfailed` as `"[]"`. Made after these runs, not yet measured |
+
+## REPL web exploration: before and after (2026-12-14)
+
+The `repl-web-exploration` change compared against `main` (7a8b759). The changes:
+- concise session output and `output="full"`;
+- snapshots reduced above 1,500 characters, plus `rf_repl action="find"`;
+- import on a missing keyword;
+- checks before sending;
+- parameter aliases;
+- the styled-input and exploration-timeout hints;
+- scoped-snapshot guidance.
+
+Project environment: Robot Framework 7.5, Browser 21.0.0, SeleniumLibrary 6.9.0, robotcode 2.9.0.dev230.
+
+### E0: the same statements, no agent (`spike_snapshots.py`)
+
+| statements | main | branch | change |
+| --- | --- | --- | --- |
+| launch (`New Browser`, `New Context`, `New Page`, `Go To`) | 965 | 192 | -80% |
+| fill / click | 276 / 117 | 12 / 0 | -96% / -100% |
+| `Log` | 63 | 63 | 0 |
+| snapshots, 6 pages/selectors | 2,612 | 1,981 | -24% |
+| whole-page snapshots: SauceDemo inventory / Tricentis form | 3,147 / 3,611 | 1,704 / 2,069 | -46% / -43% |
+| all statements | 15,901 | 10,031 | -37% |
+
+- Every control stayed in every snapshot (Tricentis 40/40, SauceDemo 24/24).
+- The three avoidable failures were prevented:
+  - `New Browser` without an import passed through import-on-miss in 5.3 s. On main, failure, import and retry took 7.2 s.
+  - `Get Element Count    #make` and `.lib Browser` were refused before running. Their messages are longer than robotcode's one-line errors: 581 against 117 characters.
+- Styled radio: the input click and `role=radio` still time out, now with the label/text/`force` hint attached. The label, `text="Male"` and `force=True` passed in about 1.1 s.
+
+### E1: agents, 3 scenarios x 3 agents x 2 repetitions per side
+
+Scenarios: `ux_tricentis`, `s6_web_author`, `fx_browser`. Agents: Haiku (`mcp`), `cx-gpt-6-luna` and `agy-gemini-4-hydrogen-low` (`mcp+sync`). Both sides ran with `--guard --parallel 2`, and main ran through `mcp@main`. All 36 runs were graded, none `env_changed`.
+
+| metric | main | branch | change | target | met |
+| --- | --- | --- | --- | --- | --- |
+| passed runs | 10/18 | 15/18 | +5 | not lower | yes |
+| "No keyword" failures, single-provider keyword | 7 | 0 | -7 | 0 | yes |
+| REPL/debug output chars per run (mean) | 16,778 | 21,833 | +30% | -30% | **no** |
+| inspection chars per run (mean) | 14,173 | 16,769 | +18% | -40% | **no** |
+| failed sends per run (mean) | 3.4 | 3.9 | +16% | -30% | **no** |
+| median turns | 20.5 | 34 | +66% | at most +10% | **no** |
+| median wall s | 99 | 163 | +64% | at most +10% | **no** |
+
+Per scenario and agent:
+
+| | passed main / branch | median turns | median wall s | REPL chars/run |
+| --- | --- | --- | --- | --- |
+| s6_web_author | 6/6 / 6/6 | 19 / 17.5 | 95 / 75 | 11,110 / 6,940 (-38%) |
+| fx_browser | 2/6 / 5/6 | 22 / 34 | 99 / 159 | 7,544 / 8,118 |
+| ux_tricentis | 2/6 / 4/6 | 22 / 53 | 204 / 392 | 31,680 / 50,441 |
+| Haiku | 4/6 / 6/6 | 24 / 34 | 97 / 159 | 25,246 / 22,111 |
+| gpt-6-luna | 2/6 / 4/6 | 32 / 42 | 162 / 252 | 19,246 / 36,316 |
+| Gemini Hydrogen | 4/6 / 5/6 | 17 / 18 | 93 / 92 | 5,843 / 7,072 |
+
+Why the size and time targets were missed:
+
+- **Agents switched the filter off.** 167 of 356 branch sends passed `output="full"`: gpt-6-luna in 4 runs, from its first send on, and Haiku in 2 runs. Those sends produced 70% of the branch's REPL output (1,436 to 1,772 characters each). Sends that kept the default averaged 612 characters, against 1,310 per send on main (-53%). `find` was never called.
+- **Runs went on longer:**
+  - gpt-6-luna on Tricentis gave up after 15 and 17 turns on main. On the branch it kept working for 45 and 118 turns, still without a passing suite. The 118-turn run (713 s, 106k characters) is the largest single cost of the branch side.
+  - Several runs now pass at about the same length: Haiku on Tricentis took 61 turns on main and failed, and 61-64 turns on the branch and passed. gpt-6-luna on fx_browser failed at 35-42 turns on main and passed at 39-53.
+  - Haiku on fx_browser passed on both sides but took 34 turns on the branch against 18 and 25 on main. The transcripts do not show one cause for this.
+  - s6, the only scenario that passed every run on both sides, improved on every measure: output -38%, inspection -26%, turns -8%, wall -21%, failed sends -56%.
+- **Whole forms stay large.** The Tricentis form keeps the fields of all four tabs in the DOM. Even reduced, `id=insurance-form` is about 4-5k characters (on the first tab alone, 1,497).
+- **Failed sends** rose because more sends were made (356 against 229), and a run that set `Set Browser Timeout    3s` turns slow locators into fast failures (12 extra short timeouts). Refused sends (3, all `#id`) count as failed but run nothing. 10 s Browser timeouts stayed at 21: the exploration hint was shown 21 times, and 5 runs set a short timeout after it.
+
+What worked:
+- Aliases accepted 50 calls (`rf_repl` `input`/`code`) that fail validation on main.
+- Import-on-miss fixed 13 sends.
+- Agents clicked a label, an exact text or `force=True` 29 times after the styled-input hint.
+- agy (Gemini Hydrogen) still sends `imports=`/`libraries=` to `rf_repl` `start` (4 calls) and `action="eval"` to `rf_debug` (4 calls). These are not aliased yet.
+
+## Long output in files: before and after (2026-12-14)
+
+The `repl-output-files` change took the `output` parameter away from `rf_repl` and `rf_debug`. Instead, a log message or value over 1,500 characters is written to `results/rf-mcp/<session>/`, and the response keeps the first lines and the path. The baselines are the stored E1 runs of `main` and `repl-web-exploration` from the same day, so the comparison is against data that was not rerun.
+
+### E0: the same statements, no agent
+
+| | `main` | `repl-web-exploration` | this change |
+| --- | --- | --- | --- |
+| `Get Page Source`, SauceDemo / Tricentis | 204 / 204 (cut echo) | 204 / 204 | 405 inline each; files with the whole source: 18,813 and 72,658 characters |
+| `${rows}=    Evaluate JavaScript` (form fields) | 266 (cut) | 223 (cut) | 463 inline; 5,428-character JSON file |
+| all statements, inline | 16,575 | 10,662 | 11,492 |
+| send with a saved cut value | 1.1 s | 1.1 s | 2.2-2.3 s |
+
+### E1: agents, 3 scenarios x 3 agents x 2 repetitions
+
+Same setup as the previous section: `--guard --parallel 2`, all 18 runs graded, none `env_changed`. "Total chars" is the REPL output plus the characters the agent read back from saved files.
+
+| metric | main | r-w-e | this change | vs main | target | met |
+| --- | --- | --- | --- | --- | --- | --- |
+| total chars per run (mean) | 16,778 | 21,833 | 20,806 | +24% | -30% vs main | **no** |
+| inspection chars incl. file reads per run (mean) | 14,173 | 16,769 | 18,693 | +32% | -40% vs main | **no** |
+| passed runs | 10/18 | 15/18 | 11/18 | +1 | at least 15 | **no** |
+| failed sends per run (mean) | 3.4 | 3.9 | 5.3 | +56% | not above main | **no** |
+| median turns | 20.5 | 34 | 25.5 | +24% | not above r-w-e | yes |
+| median wall s | 99 | 163 | 128 | +29% | not above r-w-e | yes |
+| REPL chars per send | 1,319 | 1,104 | 592 | -55% | | |
+| failed sends per send | 0.27 | 0.20 | 0.17 | | | |
+| sends per run (mean) | 12.7 | 19.8 | 30.2 | +138% | | |
+| calls passing `output` | - | 204 | 0 (ignored) | | | |
+
+What happened:
+- **The filter now holds.** No call could turn it off, and REPL output per send is less than half of `main`'s. Without gpt-6-luna, the median total per run is 4,486 characters against 6,495 on `main` (-31%) and 6,925 on `repl-web-exploration`.
+- **gpt-6-luna decides the means.** It made 59.5 sends per run (12.5 on `main`), in small steps. Its two Tricentis runs (198 sends and 246 turns until the 1,200 s timeout; 72 sends and 114 turns) produced 100k and 85k characters, 49% of all output of this side. Per send it got 543 characters, against 1,540 on `main`.
+- **Passed runs fell, from authoring mistakes.** Tricentis passed in 1 of 6 runs (`main` 2, `repl-web-exploration` 4). Rerun now, the failing suites stop at real mistakes: a radio label that isn't visible, a field filled before its tab is opened. Two passing suites from the earlier E1 still pass against the site. Only one failure message was saved to a file across all runs, so the saved output does not explain the drop. With 2 runs per agent and scenario, Tricentis swings this much between sides.
+- **The files were used.** 56 files were saved, and agents read them back 31 times, mostly with `Select-String` or `Get-Content -TotalCount` (gpt-6-luna) and `Grep`/`Read` (Haiku). 8 reads took a whole file. `find` was never called.
+- **Two bugs were found and fixed during the measurement:**
+  - E0 showed that a snapshot just under 1,500 characters was saved as a generic log message.
+  - E1 showed that a snapshot with an icon-font character (`button ""`) kept its `=>` echo, because repr escapes that character, so the echo was saved a second time.
+
+  Both now have tests. The second fix landed while the fixture runs were in progress, so up to 5 `fx_browser` runs already served the fixed code.
+
+### rf-mcp in Docker (2026-12-14)
+
+rf-mcp ran in the image built from `docker/Dockerfile` (WSL docker), one container per run, with Claude Code (Haiku) on Windows connecting over streamable HTTP with a bearer token. Only `s6_web_author` and `ux_tricentis` were run: the `fx_browser` fixture site on Windows' `127.0.0.1` is not reachable from the container. The scratchpad drivers were `e0_docker.py`, `e0_client.py`, `e1_docker.py` and `e1_docker_analyze.py`.
+
+**Image bug found and fixed:** in the image, `rf_repl` and `rf_debug` sessions could not start at all ("Can't create the files of the session in /run/user/1000/robotcode/sessions: Permission denied"). Without `XDG_RUNTIME_DIR`, platformdirs 4.5 names `/run/user/1000`, and the image's `appuser` cannot create it. Both Dockerfiles now set `XDG_RUNTIME_DIR=/tmp/runtime-appuser`, and the build starts and stops a REPL session.
+
+**Server mode, project bind-mounted at `/workspace` (the documented `docker run`):**
+- With the default `--output-files auto`, no files are written: the server binds `0.0.0.0`. Responses keep the reduced snapshot and point to `find`; page sources stay cut to 204 characters.
+- With `--output-files on`, files land in the mounted folder and exist on Windows, but responses name `/workspace/results/rf-mcp/...`, which does not exist on the agent's side. That case was dropped from the agent runs: a server independent of the client has no shared folder.
+
+**Central client mode, no shared folder** (`robotmcp --mode client --shell powershell`, the agent runs robotcode with the project env on its own machine):
+
+| | rf-mcp in-process (stdio, this change) | central client mode in Docker |
+| --- | --- | --- |
+| who filters and saves output | rf-mcp: concise output, reduced snapshots, files | nobody: robotcode's JSON output goes straight to the agent's shell |
+| whole-page Tricentis snapshot (E0) | 2,163 chars inline, full text in a file | 4,036 chars (JSON-escaped, unreduced) |
+| `Get Page Source` (E0) | 405 chars inline, whole source in a file | 247 chars: the 200-character cut echo, nothing more |
+| rf-mcp response per send (E0) | the output itself | 1,050-1,370 chars: the command plus an instruction repeated on every call |
+| Haiku, passed runs (s6 / Tricentis) | 2/2 / 0/2 | 1/2 / 0/2 |
+| Haiku Tricentis, chars per robotcode send | 1,877 / 1,205 (whole rf_repl result) | 914 / 1,554 (shell result) |
+| Haiku Tricentis, sends that went through rf-mcp | 50 / 50 | 2 / 7 of 42 and 42: after the first commands Haiku ran `robotcode session send` itself |
+
+- **None of the output work applies in client mode.** rf-mcp never sees the output. Once Haiku had the command shape, it also bypassed rf-mcp for most sends, so the checks before sending (dot-commands, `#` arguments), the aliases and the hints did not apply either. `rf_report` was called 1 to 3 times per run.
+- **Claude Code's Bash tool on Windows does not keep the `PATH` the harness sets**, while its PowerShell tool does. In one `s6` run Haiku used Bash, did not find the project's robotcode (`python` was the global one), and built its own `.venv` with `uv pip install`. The harness's install guard is a `uv` shim on that same `PATH`, so it did not apply. The installs went into the run's own project folder, not the shared environment.
 
 ## Not ported
 

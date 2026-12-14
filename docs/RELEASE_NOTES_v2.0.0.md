@@ -17,6 +17,13 @@ Documentation for 0.36 and earlier is at the [`v0.36.0` tag](https://github.com/
   `.robotframework/skills/` and `--skills-dir` folders.
 - **Hints**: built-in and project (`.robotframework/hints.toml`) recovery hints attached to failures and returned
   by `rf_diagnose`.
+- **Session output for small agents** (`rf_repl`, `rf_debug`):
+  - **Concise output by default.** Routine library log lines of passed steps ("Clicks the element", browser launch options) and `=>` echoes of values a log line already showed are left out. Warnings, failures, `Log` output and variable assignments stay, and failed steps are returned complete.
+  - **Long output in files.** A log message or value over 1,500 characters (a snapshot, a page source, an Appium element tree, a long JavaScript result) is saved in full to `<output folder>/rf-mcp/<session>/`. The response keeps the first lines and lists the paths in `output_files` to search with grep or `Select-String`. Values the REPL shows cut to 200 characters are saved too when they are the last line of a send or assigned to a variable. Files are written only on stdio, where the agent runs on the server's machine (`--output-files on` turns them on for HTTP), and stay out of git. They are deleted when the session stops; files of sessions that ended without a stop are deleted at the next session start or stop, or at server start. `rf_repl` and `rf_debug` publish no `output` parameter; a call that still sends one runs as without it.
+  - **Reduced snapshots.** A `Get Aria Snapshot` result over 1,500 characters is shortened to its controls, landmarks, headings and control labels, with a note on what was hidden. `rf_repl action="find"` searches the session's last full snapshot without running anything. The whole snapshot is also saved to a file when output files are on.
+  - **Import on a missing keyword.** When a REPL send fails with "No keyword with name 'X' found" and exactly one installed library provides `X`, rf-mcp imports it and sends the statement again; the response says so. For a keyword several libraries provide (`Go To`), the response names them.
+  - **Checks before sending.** A send with an unknown REPL dot-command (`.lib`) or with a `#id` argument, which Robot Framework reads as a comment, is refused with the fix, and nothing runs.
+  - **Parameter aliases.** `rf_repl` accepts `code`/`input` for `statement`, `rf_debug` accepts `statement`/`code` for `command`, and `rf_doc` accepts `patterns` for `pattern`.
 - **Onboarding**: `rf-mcp doctor`, `rf-mcp init --agent <agent>` and `rf-mcp sync-skills`.
 - **Docker**: both images serve MCP at `http://<host>:8000/mcp` with the project mounted at `/workspace`; see
   [DOCKER.md](DOCKER.md).
@@ -74,7 +81,7 @@ old exposure except for the root boundary and the client-mode lock.
 | `find_keywords`, `discover_keywords`, `search_keywords`, `get_available_keywords` | `rf_doc` with `action='keywords'` and `pattern` |
 | `get_keyword_info`, `get_keyword_documentation`, `get_library_documentation` | `rf_doc` with `action='keyword'` or `action='lib'` |
 | `manage_session`, `execute_step`, `execute_batch`, `resume_batch`, `execute_flow`, `intent_action`, `evaluate_expression`, `set_variables`, `set_library_search_order`, `initialize_context` | `rf_repl` (`start`, `send`, `stop`): a robotcode REPL session that keeps imports and variables |
-| `get_session_state`, `get_session_info`, `get_context_variables`, `get_page_source`, `get_application_state` | `rf_repl` / `rf_debug` dot commands (`.vars --user`, `.imports`) and keywords such as `Get Aria Snapshot` |
+| `get_session_state`, `get_session_info`, `get_context_variables`, `get_page_source`, `get_application_state` | `rf_repl` / `rf_debug` dot commands (`.vars --user`, `.imports`) and keywords such as `Get Aria Snapshot`; `rf_repl` `action='find'` searches the last snapshot |
 | `build_test_suite` | `rf_repl` with `action='save'` |
 | `validate_scenario`, `validate_test_readiness`, `run_test_suite_dry` | `rf_analyze`, or `rf_run` with `dryrun=true` |
 | `run_test_suite` | `rf_run` |

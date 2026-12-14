@@ -91,8 +91,21 @@ Shell = Annotated[Literal["powershell", "bash"], CaseInsensitive()]
 
 # Parameter names weak models sent instead of the published one (2026-11-07 Codex/GPT-5.6-Luna:
 # `rf_results(path="results/x.xml")` failed with `unexpected_keyword_argument` and the agent gave up on the run).
+# 2026-12-14 parity runs (Gemini 4 Hydrogen, gpt-6-luna): `rf_repl(input=...)`, `rf_repl(code=...)` and
+# `rf_doc(patterns=[...])` failed validation; `rf_debug` takes the REPL's `statement` the same way.
 ARGUMENT_ALIASES: dict[str, dict[str, str]] = {
     "rf_results": {"path": "output_path", "result_file": "output_path", "output_file": "output_path"},
+    "rf_repl": {"code": "statement", "input": "statement"},
+    "rf_debug": {"statement": "command", "code": "command"},
+    "rf_doc": {"patterns": "pattern"},
+}
+
+# Arguments that are no longer published but that agents still send; they are dropped before validation.
+# `output` (concise|full) of the session tools: in the repl-web-exploration E1 runs small agents set `output="full"`
+# before seeing any output (167 of 356 sends); large output now goes to files (repl-output-files).
+RETIRED_ARGUMENTS: dict[str, frozenset[str]] = {
+    "rf_repl": frozenset({"output"}),
+    "rf_debug": frozenset({"output"}),
 }
 
 
@@ -111,16 +124,17 @@ def is_unset(value: Any) -> bool:
 
 class ArgumentAliases(Middleware):
     """Rename alias arguments to the published name before validation (only when the published one is absent), and
-    drop arguments sent empty ("", "[]", "{}", "null", [] or {})."""
+    drop retired arguments and arguments sent empty ("", "[]", "{}", "null", [] or {})."""
 
     async def on_call_tool(self, context: MiddlewareContext, call_next) -> Any:
-        aliases = ARGUMENT_ALIASES.get(getattr(context.message, "name", ""))
+        tool = getattr(context.message, "name", "")
+        aliases = ARGUMENT_ALIASES.get(tool)
         args = getattr(context.message, "arguments", None)
         if isinstance(args, dict):
             for alias, name in (aliases or {}).items():
                 if alias in args and name not in args:
                     args[name] = args.pop(alias)
-            for name in [n for n, v in args.items() if is_unset(v)]:
+            for name in [n for n, v in args.items() if is_unset(v) or n in RETIRED_ARGUMENTS.get(tool, ())]:
                 del args[name]
         return await call_next(context)
 
