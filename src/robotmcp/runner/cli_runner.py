@@ -776,7 +776,7 @@ class CliRunner:
             args.extend(["--sort", sort])
         if top is not None and action in ("show", "stats"):
             args.extend(["--top", str(top)])
-        if message_chars is not None and action in ("show", "diff"):
+        if message_chars is not None and action in ("summary", "show", "diff"):
             args.extend(["--message-chars", str(message_chars)])
         if action == "log":
             if level:
@@ -818,8 +818,8 @@ class CliRunner:
         profile: str | None = None,
         mode: str | None = None,
     ) -> str | None:
-        """Warn when a single `.robot` file inside the configured `paths` is used as the run target."""
-        files = [p for p in paths or [] if p.lower().endswith(".robot")]
+        """Warn when a single `.robot` or `.robot.md` file inside the configured `paths` is used as the run target."""
+        files = [p for p in paths or [] if p.lower().endswith((".robot", ".robot.md"))]
         if len(files) != 1 or self._mode(mode) == "client":
             return None
         resolved_root = self.config.resolve_root(root)

@@ -1761,7 +1761,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4.1" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.1.0" },
-    { name = "robotcode", extras = ["all"], specifier = ">=2.9.0.dev230" },
+    { name = "robotcode", extras = ["all"], specifier = ">=2.9.0" },
     { name = "robotframework-plugins", specifier = ">=5.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11.0" },
     { name = "tomlkit", specifier = ">=0.12.0" },
@@ -1807,16 +1807,16 @@ wheels = [
 
 [[package]]
 name = "robotcode"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode-core" },
     { name = "robotcode-plugin" },
     { name = "robotcode-robot" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/95/25/1ad0a6da61eb934a528bbced14382aa6a34523ffa572aa0867cace662f31/robotcode-2.9.0.dev230.tar.gz", hash = "sha256:38b163279b9274fa38db7db3dd5d1cbd8b5f37fa1ef0a49338a11f5f551993b4", size = 200869, upload-time = "2026-11-19T08:55:53.106Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d0/c4/25dcfd4b00649dec8fa7a09bf718024fda65a8aee98dc6bb7f2293ae9e13/robotcode-2.9.0.tar.gz", hash = "sha256:e74cbc74eab09648b08c7d052f210be9c17ba0e2f85b7acd52e67ea155cb34d4", size = 207867, upload-time = "2026-12-14T00:07:26.605Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/ac/bac33b7c791c8607645fbc3b14746537a48c1535793f28b1df3ed1cf7c27/robotcode-2.9.0.dev230-py3-none-any.whl", hash = "sha256:8d482cc95422df588046923b6abc896178bc336f54a8c51560ec9a8d25079ca2", size = 21323, upload-time = "2026-11-19T08:55:51.647Z" },
+    { url = "https://files.pythonhosted.org/packages/50/5e/3e3c7d14ce5df428aa971da56a3ab04a270c942b63ae52cb0d22ec5a3ab7/robotcode-2.9.0-py3-none-any.whl", hash = "sha256:22958b7972a0684f694160ea449b41ae9d807e60756d4449faed58beaa6e3fcd", size = 21526, upload-time = "2026-12-14T00:07:28.059Z" },
 ]
 
 [package.optional-dependencies]
@@ -1834,7 +1834,7 @@ all = [
 
 [[package]]
 name = "robotcode-analyze"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode" },
@@ -1842,52 +1842,52 @@ dependencies = [
     { name = "robotcode-robot" },
     { name = "robotframework" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a0/8a/f6b17d200f8f23d097060ae70e93d7bc3d7888947f11cd7ca6d3dbd18e19/robotcode_analyze-2.9.0.dev230.tar.gz", hash = "sha256:5e30a962153e62295a91bc755cef965f8cc66f2d493b258d14e4aa474131038b", size = 26761, upload-time = "2026-11-19T08:55:29.209Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d0/ef/f1014c975188693ca6580289911a6f50bc876e74cb7c10ff919f5495e8b5/robotcode_analyze-2.9.0.tar.gz", hash = "sha256:182eca4e4516f6145cf2044cdf025d5f852f1aa540d55499c1e5559d0fdee0a6", size = 27157, upload-time = "2026-12-14T00:07:29.933Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b8/ee/bf50fa3572bfc31f258638721252c25452ea2ca2c964fabd728807f1b206/robotcode_analyze-2.9.0.dev230-py3-none-any.whl", hash = "sha256:0b3715197f8069bb1cbff3bfa44385cbc92e102e9dbfa9f6aebada342baeaf1b", size = 31374, upload-time = "2026-11-19T08:55:28.123Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/11/654d137e456cb212399adb30c3c0921eb078dbe664bb96ec5ac6459e0aa2/robotcode_analyze-2.9.0-py3-none-any.whl", hash = "sha256:3293d38954b40fcd63ed81efc347677fd4aa2d355c48299851bb067739532855", size = 31723, upload-time = "2026-12-14T00:07:22.748Z" },
 ]
 
 [[package]]
 name = "robotcode-core"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/37/3e/637bd20f0df09629bd7742ecff27a1a013c787d66dcbd4b741f9740685d2/robotcode_core-2.9.0.dev230.tar.gz", hash = "sha256:b9423cdce6af47099bdc7ef0bfc185afec147ce090cf9ff2ff108b49f537913a", size = 75846, upload-time = "2026-11-19T08:55:31.373Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/06/7d0a29e0c5635d2fb160420cc1509df8a6fbf1953953632435afb8115a65/robotcode_core-2.9.0.tar.gz", hash = "sha256:15feb3a6703ad60d1e2c231084ff244208c43100971e4c29865036fafab215d2", size = 76505, upload-time = "2026-12-14T00:07:28.962Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e1/84/ea58ca4930118ad74242157d93bc04f16e61032ffceaf6726644e9c017ca/robotcode_core-2.9.0.dev230-py3-none-any.whl", hash = "sha256:3833c60f8623e9f47b76d3010fb4830ba0c5a8900d50ecfce37c6b8ae9955720", size = 83057, upload-time = "2026-11-19T08:55:30.253Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/66/f780cb3ba0e0d7dc289e536cbe08da157cd1c762244247a6e89e5e2b40b1/robotcode_core-2.9.0-py3-none-any.whl", hash = "sha256:6315c8c2c7c1604b21aca4a83a526354b591acae0cb6d78244a096cdf5753b88", size = 83727, upload-time = "2026-12-14T00:07:35.165Z" },
 ]
 
 [[package]]
 name = "robotcode-debugger"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode-jsonrpc2" },
     { name = "robotcode-runner" },
     { name = "robotframework" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/05/89/603e4acddb47f4221bfbcc4d676846cc7d9ac043bc4deab3377660d56856/robotcode_debugger-2.9.0.dev230.tar.gz", hash = "sha256:bfb65bb1d435bd4298d62dc307010e006eafbc2a6070c24886f516a381f0298d", size = 44266, upload-time = "2026-11-19T08:55:33.664Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bb/fa/5f096825db6e4122bd8b7383350437f554a03f7ffdaadac784f0fc96bc22/robotcode_debugger-2.9.0.tar.gz", hash = "sha256:805896fddcba11da6254f96d8163f33e7544882c800569f8e9b337c35035250f", size = 44742, upload-time = "2026-12-14T00:07:17.463Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/4c/bf42a91ddcc7406e82cf530aa40fc27c122e171b9d80b4985e982b21cbe2/robotcode_debugger-2.9.0.dev230-py3-none-any.whl", hash = "sha256:920b750454d8c1aa9de305f9f206969061252588d5e8044a16ac6ac0a92edfe6", size = 49651, upload-time = "2026-11-19T08:55:32.296Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/29/354eaa5599f3fa75bdfd85813a2e38d0f6d922b0464339544d874f4ad976/robotcode_debugger-2.9.0-py3-none-any.whl", hash = "sha256:be90a7d8c20968fd0a1dcbfab4a61fddea473624b36c1a26f4be5c1fd7abe323", size = 50094, upload-time = "2026-12-14T00:07:33.218Z" },
 ]
 
 [[package]]
 name = "robotcode-jsonrpc2"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/da/4b/05b1d15c910a3f2890c0f27e2a24252671563bec880e89d249b6ab7b6df4/robotcode_jsonrpc2-2.9.0.dev230.tar.gz", hash = "sha256:ec53c897a7262036c7375e3fa9b5156a85d8fb5fecc94a50336c22e49c78d42f", size = 13892, upload-time = "2026-11-19T08:55:35.646Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/c4/8bef5b96cab7f1d0d1db353791bcafb6abb6ad631759150c609cf8874a40/robotcode_jsonrpc2-2.9.0.tar.gz", hash = "sha256:9445ab61348db5c5d41c844eb181161bf2a73b8bf982e8fd430ebf61b74d67e3", size = 14426, upload-time = "2026-12-14T00:07:20.85Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/8b/dbdc23702e335f3163653b061129ed843932ab236bba76161b28d3c83510/robotcode_jsonrpc2-2.9.0.dev230-py3-none-any.whl", hash = "sha256:77d904de08e993d2ee9360c6907d86a8df60308a93b490e9c9fff00418e85030", size = 12873, upload-time = "2026-11-19T08:55:34.441Z" },
+    { url = "https://files.pythonhosted.org/packages/78/a2/11fd5fb5151334846f4026870c919c69277eaa034e66f4bc2c30b35d9d75/robotcode_jsonrpc2-2.9.0-py3-none-any.whl", hash = "sha256:53f04e308e2462924e2b82e377b4757bc76f11332b73ef5910f857a610e78fec", size = 13413, upload-time = "2026-12-14T00:07:24.527Z" },
 ]
 
 [[package]]
 name = "robotcode-language-server"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode" },
@@ -1896,26 +1896,26 @@ dependencies = [
     { name = "robotcode-robot" },
     { name = "robotframework" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6e/76/8a1b93d1f0c5f02b1d5186669fb620aabb4ecbc52bd32ba1a53526a62eb7/robotcode_language_server-2.9.0.dev230.tar.gz", hash = "sha256:8c522c5ca5c23ef08e50ce33df4f216831308fa9cb4b0794dd9101188074c6f0", size = 131056, upload-time = "2026-11-19T08:55:37.965Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/88/33/8c500ba9501be0df6ef0ed81450fd17e49178d1f51cba193e8ab33d901b3/robotcode_language_server-2.9.0.tar.gz", hash = "sha256:e2b3cfab87c320bd13a49d585771613959c047c917c1ca9c17e3b45065d24a37", size = 131848, upload-time = "2026-12-14T00:07:16.369Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/01/2fbe682aa358a3f8b423f727227987aca97f362747601eae76fa8413ee00/robotcode_language_server-2.9.0.dev230-py3-none-any.whl", hash = "sha256:e930a02fac71daec3e41059ede27b9941e749b94a0035af19b77686057c6a5ed", size = 180429, upload-time = "2026-11-19T08:55:36.503Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/f6/a6e2302f130b2c4fa2ab0ca9d60c674997ee067bbddb346dab78c5b601a2/robotcode_language_server-2.9.0-py3-none-any.whl", hash = "sha256:5ded9e197086ec398f2ff9c974a94e54d0a60217323e01be68a9aa0dc4f2b118", size = 181913, upload-time = "2026-12-14T00:07:30.495Z" },
 ]
 
 [[package]]
 name = "robotcode-modifiers"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotframework" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/55/d5883d2758051b5d36c14d492ce4cc19ed5edeb89f451d4b382bca37b604/robotcode_modifiers-2.9.0.dev230.tar.gz", hash = "sha256:c343aee41fc13776312a5ace8b33001c5a2899dda439d52444e8ee7e643c3337", size = 6793, upload-time = "2026-11-19T08:55:39.741Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b7/07/97fb1bfa26bd1b8142a1da73353d6efc4979ad7646f8109b8ca9f8463e1a/robotcode_modifiers-2.9.0.tar.gz", hash = "sha256:ad7d5b5bd083932b289f27c66624f334380c95ac6d94ac33b41e463aa196bd83", size = 6781, upload-time = "2026-12-14T00:07:25.154Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/9c/33b353647201789ceb0c9dd325c9f133feefc438a0840d41ec6631feddd0/robotcode_modifiers-2.9.0.dev230-py3-none-any.whl", hash = "sha256:19423557ca3cadd66563fe4bfbf1f7efd2a4ce5fd3edabd36cc25d189162c431", size = 5761, upload-time = "2026-11-19T08:55:38.758Z" },
+    { url = "https://files.pythonhosted.org/packages/34/0a/5597ee3c0cb58bdda3f23c9037d0deb72980268bfb48e8a6c993bac3f930/robotcode_modifiers-2.9.0-py3-none-any.whl", hash = "sha256:d160fca52fbc29906b629913c5481c1e9d9bfe2024aed4e75931fd02af7df3a8", size = 5699, upload-time = "2026-12-14T00:07:19.168Z" },
 ]
 
 [[package]]
 name = "robotcode-plugin"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -1924,55 +1924,55 @@ dependencies = [
     { name = "rich" },
     { name = "tomli-w" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1c/30/2c19503cef95a34420b1d7f67cf8e688cd8f31c80a0961a4224b691d35de/robotcode_plugin-2.9.0.dev230.tar.gz", hash = "sha256:14dca8a93569370b236814634a4c9f16c6ba63962d975f11d8df04865a982bae", size = 17110, upload-time = "2026-11-19T08:55:41.417Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/db/31f758d45a729f0b4dadfad8dde57b46dc4f44ec49bb82222c6d19670b9a/robotcode_plugin-2.9.0.tar.gz", hash = "sha256:64e5f87abafb00b1f0a6ab43be8d79ee7efbeac472f2cdf810c02b1d1ea50394", size = 17094, upload-time = "2026-12-14T00:07:31.264Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0b/99/9c9e24f978d37c609c5767a916b33def745d9ab4084ca050512f0f6471a8/robotcode_plugin-2.9.0.dev230-py3-none-any.whl", hash = "sha256:9f2476a3a14640768564163ef2b64829ef8bf04346dd9c5e5c676a6f140e39d5", size = 18268, upload-time = "2026-11-19T08:55:40.355Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/d9/79f4834cf9ae321976d821d9b54bd248855488e26ef7a8618efc49c40adc/robotcode_plugin-2.9.0-py3-none-any.whl", hash = "sha256:5cdd9c6e041e9d7f07b1c3a4ee9985f61c38f249d1228cdc9cc3e86622e591ec", size = 18202, upload-time = "2026-12-14T00:07:18.223Z" },
 ]
 
 [[package]]
 name = "robotcode-repl"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "prompt-toolkit" },
     { name = "robotcode-runner" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4c/12/f94419a02957432aa7dfa58c0106f705c423e2303b5785538d006d7e4b6d/robotcode_repl-2.9.0.dev230.tar.gz", hash = "sha256:da91bbf8966efaf3732ad3454a50c7ea538df8918c752c33d56a1b2d306f0912", size = 129222, upload-time = "2026-11-19T08:55:43.739Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5f/25/2fb784698782acb667dfbd4df480a40507acc8f84668360f9240e94084e7/robotcode_repl-2.9.0.tar.gz", hash = "sha256:075a252a7cc29e83eb954b9c175ae0e33ddaa4cc7d90d4b1af355af711dd4a3b", size = 130167, upload-time = "2026-12-14T00:07:33.969Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/85/1d/fb750e7c57ed6591d3f987328940a4d1281fdb302a3a8a6eb3cc46828740/robotcode_repl-2.9.0.dev230-py3-none-any.whl", hash = "sha256:3b2a3776fbb7a2c0fcb61130cbc8b684551c70e862143fdc4386cae77cb47547", size = 140999, upload-time = "2026-11-19T08:55:42.302Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/9d/b5433aa8f55deae326f856d91b47d59df2ac2e065af94264e19cd8698aec/robotcode_repl-2.9.0-py3-none-any.whl", hash = "sha256:88f1d871d82798bbe58c40b6895d896c5d9f34cc8a20655d2d55c8a97afd00ff", size = 141898, upload-time = "2026-12-14T00:07:25.697Z" },
 ]
 
 [[package]]
 name = "robotcode-repl-server"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode-jsonrpc2" },
     { name = "robotcode-repl" },
     { name = "robotcode-runner" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8c/76/ca06012fab33b369583a228d431062938843ef8ddd8a9eee305394efb87f/robotcode_repl_server-2.9.0.dev230.tar.gz", hash = "sha256:9c5e2f8b039a364409c4e7ceed9e345e3247b0e4b418fd4005e61be30be747ff", size = 9174, upload-time = "2026-11-19T08:55:45.576Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1f/ec/d67acfb86fcc737f2c74487cddd3e87201876a04c1d3315c1c5694f3414e/robotcode_repl_server-2.9.0.tar.gz", hash = "sha256:2258e26e9a4d98574ab721b116933d03e4554c51164cc8875420b79718e957a7", size = 9250, upload-time = "2026-12-14T00:07:34.628Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/00/fd1cda9e0d8980c40890475b0019f2d39cccb9782d02111413f3c5bd1468/robotcode_repl_server-2.9.0.dev230-py3-none-any.whl", hash = "sha256:e0e9d52bb383f3936631fb7e823d644d7985a26ee000e2f9d3909f2a8d6fc80e", size = 9223, upload-time = "2026-11-19T08:55:44.641Z" },
+    { url = "https://files.pythonhosted.org/packages/34/1d/82e4d38434e1e835b5427985f0011663e3e1411ef2d551fc5297aba9cdd0/robotcode_repl_server-2.9.0-py3-none-any.whl", hash = "sha256:2cfc6b885b621d1e5e2422dd7f0d4a76bf5885ad8e066868f0d89c64812f9fc9", size = 9258, upload-time = "2026-12-14T00:07:15.314Z" },
 ]
 
 [[package]]
 name = "robotcode-robot"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "platformdirs" },
     { name = "robotcode-core" },
     { name = "robotframework" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/fa/e62b4cf9e6935b1e873002459596e60410ec395b06e9d20230a8d638cdda/robotcode_robot-2.9.0.dev230.tar.gz", hash = "sha256:e8a54097f22cabbbef016dcca868d31c8a2bcf6b2131854a5a14d2c4b447a084", size = 220147, upload-time = "2026-11-19T08:55:48.238Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/27/5b/708dc8dc21c03ed8fc0938f824a2dc747cfb2a3dc1709bcbc8c9ab414f19/robotcode_robot-2.9.0.tar.gz", hash = "sha256:3cc8c0843ad9813aa10bb8be40179c2a52a69c0191a77acad152b7a4cb88f4e8", size = 231970, upload-time = "2026-12-14T00:07:23.767Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4c/81/d22de1bfc289caef6a1d7fa295e75535f9303e29681c9fc9a96249574586/robotcode_robot-2.9.0.dev230-py3-none-any.whl", hash = "sha256:115bd33173e1e78efac6fb555b468409d583cc62cc859cc5c6279e2595a9b2d2", size = 242034, upload-time = "2026-11-19T08:55:46.581Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/02/1f016f4b36ff898ada5617583f87bba47276f4b180aaa0c575e1e11f426c/robotcode_robot-2.9.0-py3-none-any.whl", hash = "sha256:48d9aaf8012abb4a7be12b614134b89c06f64cf8ce02e6bd2537125ff4992d07", size = 253801, upload-time = "2026-12-14T00:07:21.622Z" },
 ]
 
 [[package]]
 name = "robotcode-runner"
-version = "2.9.0.dev230"
+version = "2.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "robotcode" },
@@ -1981,9 +1981,9 @@ dependencies = [
     { name = "robotcode-robot" },
     { name = "robotframework" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/77/4d/c063ae35e657fa2b49b8e26d2a20a9e24128b8a31014356686a74df568b4/robotcode_runner-2.9.0.dev230.tar.gz", hash = "sha256:33e2dcc0949f594831e12333fa32a1f74ea622d86840e8f82109098425d554fa", size = 77821, upload-time = "2026-11-19T08:55:50.295Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b8/15/1c30ff9de4b54030fff69547c4ca4070c219e5a8dbc9cf67f0700ce5d1a1/robotcode_runner-2.9.0.tar.gz", hash = "sha256:e4552c0784f362361db1c209a3fb1a6b0a2ddf6c432114abd19614cef284f026", size = 77783, upload-time = "2026-12-14T00:07:19.969Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/47/e09c77a21a34e68f91fd0fb166ac1e907b418345213801b126fd3450d00f/robotcode_runner-2.9.0.dev230-py3-none-any.whl", hash = "sha256:37f2e8a2f5e82cfa22a2faee8f7b78942b7f42564dc36b4ef12d3d94be128bed", size = 87298, upload-time = "2026-11-19T08:55:49.107Z" },
+    { url = "https://files.pythonhosted.org/packages/31/7c/8044b80fbf9676e650e2d9cfe90c73e68171a71dd866986e7a39867a7606/robotcode_runner-2.9.0-py3-none-any.whl", hash = "sha256:6146ec9d79b52a1f6a13be5f8d4a3f6d408e4962b71b14553106b311df792855", size = 87225, upload-time = "2026-12-14T00:07:32.257Z" },
 ]
 
 [[package]]

@@ -6,9 +6,8 @@ This guide installs rf-mcp, connects a coding agent and walks through a first se
 ## 1. Install
 
 rf-mcp needs Python 3.11+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
-`robotcode[all]>=2.9.0.dev230` (currently a pre-release) in each project's own environment, so robotcode sees the
-same libraries and `robot.toml` as your tests. Older uv versions (0.9 is confirmed) refuse robotcode's pre-release
-sub-packages during the install unless `--prerelease=allow` is passed. Pick one of two setups.
+`robotcode[all]>=2.9.0` in each project's own environment, so robotcode sees the same libraries and `robot.toml` as
+your tests. Pick one of two setups.
 
 **One install for all projects (recommended):**
 
@@ -24,14 +23,13 @@ robotcode, or an older one, rf-mcp adds its own robotcode version with uv and le
 
 ```bash
 # uv
-uv add --dev rf-mcp "robotcode[all]>=2.9.0.dev230"
+uv add --dev rf-mcp "robotcode[all]>=2.9.0"
 
 # pip
-pip install rf-mcp "robotcode[all]>=2.9.0.dev230"
+pip install rf-mcp "robotcode[all]>=2.9.0"
 ```
 
-Naming robotcode with its pre-release version lets uv and pip install it without `--prerelease=allow` / `--pre`,
-which would pull pre-releases of every other dependency too. Add `rf-mcp[otel]` for OpenTelemetry export.
+Add `rf-mcp[otel]` for OpenTelemetry export.
 
 Check the setup from the project folder:
 
@@ -57,7 +55,7 @@ Custom Hints   : none (using built-in rules) [not present]
   `path`, `own`, or `fallback`. With `fallback`, `doctor` exits 1 and prints a warning with the fix, because the
   project's libraries are not visible.
 - **RobotCode:** the version that runs. "added by uv" means rf-mcp layers its own robotcode onto the project
-  environment. `doctor` warms that layer, so the first agent call is fast. A robotcode older than 2.9.0.dev230 gets
+  environment. `doctor` warms that layer, so the first agent call is fast. A robotcode older than 2.9.0 gets
   a `Version` line, and the `Note` lines say how the environment was chosen, for example which robotcode the project
   has when rf-mcp adds its own.
 
@@ -184,7 +182,7 @@ complete tool sequences for the common tasks.
 
 | symptom | fix |
 | --- | --- |
-| `` `robotcode` could not be started for <root> `` | The environment chosen for that project has no runnable robotcode. With rf-mcp installed in the project, add `robotcode[all]>=2.9.0.dev230` to it. With a global install, install uv so rf-mcp can add robotcode itself, or add robotcode to the project environment. `rf-mcp doctor` shows which environment was chosen. |
+| `` `robotcode` could not be started for <root> `` | The environment chosen for that project has no runnable robotcode. With rf-mcp installed in the project, add `robotcode[all]>=2.9.0` to it. With a global install, install uv so rf-mcp can add robotcode itself, or add robotcode to the project environment. `rf-mcp doctor` shows which environment was chosen. |
 | `warning`: "the project's libraries are not visible" (and analysis import errors marked "not a project defect") | rf-mcp found no environment for the project and ran its own robotcode. Create the project's `.venv`, set `python` in `.robotframework/rf-mcp.toml`, or start the agent in an activated environment; see [Which Python runs your tests](CONFIGURATION.md#which-python-runs-your-tests). |
 | `rf_doc` or `rf_analyze` cannot find a library | The library is missing from the project environment, or `robot.toml` does not put its folder on `python-path`. |
 | The agent reads `output.xml` instead of using `rf_results` | Sync the skills (`rf-mcp sync-skills`) for agents that ignore MCP resources. |

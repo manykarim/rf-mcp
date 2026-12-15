@@ -3,6 +3,9 @@
 .robotmcp_artifacts_e2e/
 .e2e_artifact_results/
 
+# Integration test environment (scripts/setup_test_envs.py)
+.test-envs/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

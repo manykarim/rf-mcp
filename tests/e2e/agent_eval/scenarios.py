@@ -89,6 +89,14 @@ BASELINE = [
         "for https://www.saucedemo.com/. It shall:\n- Login with valid user\n- Assert login was successful\n"
         "- Add item to cart\n- Assert item was added to cart\n- Checkout\n- Assert checkout was successful\n"
         "Execute it step by step and build the final test suite afterwards.")),
+    # exploratory: a long styled form (custom radio buttons and checkboxes) on a public site
+    Scenario("ux_tricentis", "baseline", file="tests/web/insurance.robot", longname="Tests.Web.Insurance", prompt=(
+        "Use Robot Framework with the Browser library (headless) to create a test suite tests/web/insurance.robot for the "
+        "Tricentis vehicle insurance sample app at https://sampleapp.tricentis.com/101/. It shall:\n"
+        "- Open the Automobile insurance form\n"
+        "- Fill in Enter Vehicle Data, Enter Insurant Data and Enter Product Data with valid values\n"
+        "- Select the Silver price option\n- Assert that a price is shown for Silver\n"
+        "Execute it step by step and build the final test suite afterwards.")),
     Scenario("s7_debug_inspect", "baseline", prerun=True, prompt=(
         "The test 'Cart Contains Items' fails. Inspect the live variables at the point of failure inside the "
         "real test run and tell me the exact value of the cart variable. Do not modify any files.")),

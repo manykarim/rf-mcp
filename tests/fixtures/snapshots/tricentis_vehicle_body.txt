@@ -1,0 +1,139 @@
+- banner:
+  - link "Tricentis Logo Vehicle Insurance Application This is a sample application, Version 1.0.1":
+    - /url: index.php
+    - img "Tricentis Logo"
+    - heading "Vehicle Insurance Application" [level=1]
+    - text: This is a sample application, Version 1.0.1
+  - link " Visit Support!":
+    - /url: https://support.tricentis.com
+  - textbox "Search Support..."
+  - button ""
+  - list:
+    - listitem:
+      - link "Automobile":
+        - /url: "#"
+    - listitem:
+      - link "Truck":
+        - /url: "#"
+    - listitem:
+      - link "Motorcycle":
+        - /url: "#"
+    - listitem:
+      - link "Camper":
+        - /url: "#"
+  - link "Request Demo":
+    - /url: http://www.tricentis.com/tricentis-tosca-testsuite/tosca-testsuite-trial/
+- main:
+  - link "Home":
+    - /url: index.php
+  - text: undefined Insurance
+- navigation:
+  - list:
+    - listitem:
+      - link "Enter Vehicle Data 12":
+        - /url: "#"
+    - listitem:
+      - link "Enter Insurant Data 7":
+        - /url: "#"
+    - listitem:
+      - link "Enter Product Data 6":
+        - /url: "#"
+    - listitem:
+      - link "Select Price Option 1":
+        - /url: "#"
+    - listitem:
+      - link "Send Quote 4":
+        - /url: "#"
+- text: Make
+- combobox:
+  - option "– please select –" [selected]
+  - option "Audi"
+  - option "BMW"
+  - option "Ford"
+  - option "Honda"
+  - option "Mazda"
+  - option "Mercedes Benz"
+  - option "Nissan"
+  - option "Opel"
+  - option "Porsche"
+  - option "Renault"
+  - option "Skoda"
+  - option "Suzuki"
+  - option "Toyota"
+  - option "Volkswagen"
+  - option "Volvo"
+- text: Select an option Model
+- combobox:
+  - option "– please select –" [selected]
+  - option "Scooter"
+  - option "Three-Wheeler"
+  - option "Moped"
+  - option "Motorcycle"
+- text: Cylinder Capacity [ccm]
+- textbox
+- text: Engine Performance [kW]
+- textbox
+- text: Date of Manufacture
+- textbox "MM/DD/YYYY"
+- button ""
+- text: Number of Seats
+- combobox:
+  - option "– please select –" [selected]
+  - option "1"
+  - option "2"
+  - option "3"
+  - option "4"
+  - option "5"
+  - option "6"
+  - option "7"
+  - option "8"
+  - option "9"
+- text: Right Hand Drive
+- paragraph:
+  - radio "Yes"
+  - text: "Yes"
+  - radio "No"
+  - text: "No"
+- text: Number of Seats
+- combobox:
+  - option "– please select –" [selected]
+  - option "1"
+  - option "2"
+  - option "3"
+- text: Fuel Type
+- combobox:
+  - option "– please select –" [selected]
+  - option "Petrol"
+  - option "Diesel"
+  - option "Electric Power"
+  - option "Gas"
+  - option "Other"
+- text: Payload [kg]
+- textbox
+- text: Total Weight [kg]
+- textbox
+- text: List Price [$]
+- textbox
+- text: License Plate Number
+- textbox
+- text: Annual Mileage [mi]
+- textbox
+- button "Next »"
+- navigation:
+  - link "About":
+    - /url: http://www.tricentis.com/about
+  - link "Products":
+    - /url: http://www.tricentis.com/tricentis-tosca-testsuite
+  - link "Events & Webinars":
+    - /url: http://www.tricentis.com/events-webinars
+  - link "Resources":
+    - /url: http://www.tricentis.com/resources
+  - link "Services":
+    - /url: http://www.tricentis.com/services
+- link "":
+  - /url: https://www.facebook.com/TRICENTIS
+- link "":
+  - /url: https://twitter.com/Tricentis
+- link "":
+  - /url: https://plus.google.com/108151335013813449490/posts
+- text: Copyright 2021 by Tricentis GmbH. All rights reserved.

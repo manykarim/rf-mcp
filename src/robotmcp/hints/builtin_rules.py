@@ -47,10 +47,11 @@ BUILTIN_HINT_RULES: list[HintRule] = [
         message=(
             "Playwright strict mode requires locators to resolve to a single element. "
             "Disambiguate the selector with `>> nth=0`, `>> visible=true`, a parent chain, "
-            "or inspect the accessible page tree using `Get Aria Snapshot    css=body`."
+            "or inspect the section with `Get Aria Snapshot    <form or section locator>` "
+            "(in the REPL, `rf_repl action=\"find\"` then shows the matching lines)."
         ),
         fix_examples=[
-            "Get Aria Snapshot    css=body",
+            "Get Aria Snapshot    css=form",
             "Click    css=button.submit >> visible=true",
             "Click    text=Add to cart >> nth=0",
         ],
@@ -60,19 +61,57 @@ BUILTIN_HINT_RULES: list[HintRule] = [
         ],
         relevance=95,
     ),
-    # 3. Browser: Click intercepted by overlay/modal
+    # 3a. Browser: a radio button or checkbox covered by its own styling element (2026-12-14 parity runs: 23 Browser
+    # timeouts on Tricentis' `<span class="ideal-radio">`; the label, the exact text or force=True pass in about 1 s)
+    HintRule(
+        id="browser-pointer-intercepted",
+        title="The input is covered by a styled element: click its label or text, or force the click",
+        error_pattern=(r"(?s)<(?:span|ins|label|div|i)\b[^>]*class=\"[^\"]*(?:radio|check|switch|toggle|custom-control)"
+                       r"[^\"]*\"[^>]*>.*?intercepts pointer events"),
+        keyword_pattern=r".*",
+        message=(
+            "The radio button or checkbox is hidden behind a styled element that takes the click. Click its label "
+            "(`css=label:has(#<id>)` or `text=\"<label text>\"`) or force the click with "
+            "`Click With Options    <locator>    force=True`. A `role=radio`/`role=checkbox` locator for the same "
+            "input fails the same way."
+        ),
+        fix_examples=[
+            "Click    css=label:has(#gendermale)",
+            "Click    text=\"Male\"",
+            "Click With Options    css=#gendermale    force=True",
+        ],
+        skills=["skill://rf-locators/references/browser.md"],
+        relevance=94,
+    ),
+    # 3b. Browser: exploration timeouts in a REPL or debug session
+    HintRule(
+        id="browser-explore-timeout",
+        title="Fail fast while exploring: set a short Browser timeout in the session",
+        error_pattern=r"TimeoutError: .*Timeout 10000ms exceeded",
+        keyword_pattern=r".*",
+        message=(
+            "Each wrong locator waits Browser's default 10 s. While exploring in the session, send "
+            "`Set Browser Timeout    3s` once so a wrong locator fails fast. Leave that line out of the saved test, "
+            "or set the suite's own timeout there."
+        ),
+        fix_examples=["Set Browser Timeout    3s"],
+        applies_to=["session"],
+        relevance=80,
+    ),
+    # 3. Browser: Click intercepted by overlay/modal (a styled radio/checkbox gets 3a instead)
     HintRule(
         id="browser-click-intercepted",
         title="Element click intercepted by another element or overlay",
-        error_pattern=r"intercepts pointer events",
+        error_pattern=(r"\A(?!.*<(?:span|ins|label|div|i)\b[^>]*class=\"[^\"]*(?:radio|check|switch|toggle|custom-control)"
+                       r"[^\"]*\"[^>]*>.*?intercepts pointer events).*intercepts pointer events"),
         keyword_pattern=r".*",
         message=(
             "Another element (such as a modal, cookie banner, or animation overlay) is covering the target. "
-            "Inspect the page with `Get Aria Snapshot    css=body` to dismiss the blocking element, "
+            "Inspect the dialog or banner with `Get Aria Snapshot    role=dialog` (or its container) to dismiss it, "
             "wait for it to disappear, or use `Click With Options    <selector>    force=True`."
         ),
         fix_examples=[
-            "Get Aria Snapshot    css=body",
+            "Get Aria Snapshot    role=dialog",
             "Wait For Elements State    css=.modal-backdrop    hidden    timeout=5s",
             "Click With Options    <selector>    force=True",
         ],
@@ -90,11 +129,12 @@ BUILTIN_HINT_RULES: list[HintRule] = [
         keyword_pattern=r".*",
         message=(
             "The selector did not match a visible/enabled element within the timeout. "
-            "Capture the current page structure with `Get Aria Snapshot    css=body` or `Get Url` "
-            "to verify the element's role, label, or state before retrying."
+            "Capture the structure of the form or section you work in with `Get Aria Snapshot    <its locator>` "
+            "(`css=body` only for a first look at a new page) or check `Get Url`, to verify the element's role, "
+            "label, or state before retrying."
         ),
         fix_examples=[
-            "Get Aria Snapshot    css=body",
+            "Get Aria Snapshot    css=form",
             "Get Url",
             "Wait For Elements State    <selector>    visible    timeout=5s",
         ],
@@ -518,17 +558,17 @@ BUILTIN_HINT_RULES: list[HintRule] = [
         ],
         relevance=85,
     ),
-    # 27. The project's robotcode predates `robotcode session` (rf-mcp needs MIN_ROBOTCODE, 2.9.0.dev230)
+    # 27. The project's robotcode predates `robotcode session` (rf-mcp needs MIN_ROBOTCODE, 2.9.0; test_hints checks it)
     HintRule(
         id="robotcode-too-old",
         title="The project's robotcode is too old for rf-mcp",
         error_pattern=r"No such command '(session|repl)'",
         message=(
-            "The robotcode in the project environment is older than 2.9.0.dev230 and has no `session` command. Do not "
+            "The robotcode in the project environment is older than 2.9.0 and has no `session` command. Do not "
             "install or upgrade it yourself: tell the user to update the project environment, for example with "
-            "`uv add --dev \"robotcode[all]>=2.9.0.dev230\"`, then run the command again."
+            "`uv add --dev \"robotcode[all]>=2.9.0\"`, then run the command again."
         ),
-        fix_examples=['uv add --dev "robotcode[all]>=2.9.0.dev230"', "robotcode --version"],
+        fix_examples=['uv add --dev "robotcode[all]>=2.9.0"', "robotcode --version"],
         relevance=98,
     ),
     # 28. rebot cannot read one of the merge inputs

@@ -10,6 +10,7 @@ the anti-patterns of task 13.2:
 - `results_after_project_reads`: for "why did X fail?" tasks, reading project files before rf_results
 - `unreported_client_runs`: client-mode rf_run commands not followed by an rf_report call (condition `client`)
 - `install_attempts`: shell commands that install or upgrade packages (pip install, uv add, ...)
+- `saved_output_reads`: reads and searches of rf-mcp's saved session output files (calls, characters, whole files)
 
 plus the pitfall counters of the later experiments (`pitfall_counts`, `static_counts`).
 
@@ -180,13 +181,85 @@ def _load_codex(events: Iterable[dict], t: Transcript) -> Transcript:
     return t
 
 
+_AGY_READ = {"read_file", "view_file", "view_file_outline", "list_dir", "find_by_name", "grep_search", "codebase_search"}
+_AGY_WRITE = {"write_to_file": "Write", "write_file": "Write", "create_file": "Write", "replace_file_content": "Edit",
+              "multi_replace_file_content": "Edit", "edit_file": "Edit", "sed_file": "Edit"}
+_AGY_SHELL = {"run_command", "run_shell_command", "execute_command"}
+
+
+def _first(params: dict, *keys: str) -> str:
+    return next((str(params[k]) for k in keys if params.get(k)), "")
+
+
+def _load_agy(events: Iterable[dict], t: Transcript) -> Transcript:
+    """Map `agy --output-format stream-json` steps onto Claude-style calls.
+
+    call_mcp_tool -> `mcp__<server>__<tool>`; run_command -> PowerShell; file reads -> Read; file writes -> Write or
+    Edit. A tool step ends in state DONE or ERROR (ERROR: e.g. arguments the MCP server rejected). Turns are the
+    finished model responses; tokens come from the `result` event, thinking tokens counted as output.
+    """
+    texts: dict[int, str] = {}
+    turns = 0
+    for ev in events:
+        kind = ev.get("event")
+        if kind == "init":
+            t.cwd = (ev.get("init") or {}).get("cwd") or t.cwd
+        elif kind == "result":
+            r = ev.get("result") or {}
+            u = r.get("usage") or {}
+            t.result.update(result=r.get("response", ""), status=r.get("status"),
+                            usage={"input_tokens": u.get("input_tokens") or 0,
+                                   "cache_read_input_tokens": u.get("cache_read_tokens") or 0,
+                                   "output_tokens": (u.get("output_tokens") or 0) + (u.get("thinking_tokens") or 0)})
+        if kind != "step_update":
+            continue
+        step = ev.get("step_update") or {}
+        if step.get("step_type") == "agent_response":
+            if step.get("text_delta"):
+                texts[step.get("step_index", 0)] = texts.get(step.get("step_index", 0), "") + step["text_delta"]
+            turns += step.get("state") == "DONE"
+            continue
+        if step.get("step_type") != "tool" or step.get("state") not in ("DONE", "ERROR"):
+            continue
+        info = step.get("tool_info") or {}
+        name, params = info.get("name") or step.get("tool_name", ""), info.get("parameters") or {}
+        out = info.get("output")
+        out = out if isinstance(out, str) else json.dumps(out) if out is not None else ""
+        error = info.get("error") or step.get("error")
+        if name == "call_mcp_tool":
+            full, inp = f"mcp__{params.get('ServerName', '')}__{params.get('ToolName', '')}", params.get("Arguments") or {}
+        elif name in _AGY_SHELL:
+            full, inp = "PowerShell", {"command": _first(params, "CommandLine", "Command", "command")}
+        elif name == "grep_search":
+            full, inp = "Grep", {"path": _first(params, "SearchPath", "SearchDirectory", "Path", "path"),
+                                 "pattern": _first(params, "Query", "Pattern", "pattern")}
+        elif name in _AGY_READ:
+            full, inp = "Read", {"file_path": _first(params, "AbsolutePath", "Path", "path", "SearchPath", "DirectoryPath")}
+            if params.get("StartLine") or params.get("EndLine"):  # a line range, not the whole file
+                inp.update(offset=params.get("StartLine"), limit=params.get("EndLine"))
+        elif name in _AGY_WRITE:
+            full, inp = _AGY_WRITE[name], {"file_path": _first(params, "TargetFile", "Path", "path", "AbsolutePath")}
+        else:
+            full, inp = name, params
+        if not out and error:
+            out = str(error.get("message") if isinstance(error, dict) else error)
+        t.calls.append(Call(len(t.calls), str(step.get("step_index", "")), full, inp, out,
+                            step.get("state") == "ERROR" or bool(error), True))
+    t.texts = [texts[k] for k in sorted(texts)]
+    t.result["num_turns"] = turns
+    t.result["result"] = t.result.get("result") or (t.texts[-1] if t.texts else "")
+    return t
+
+
 def load_transcript(source: str | Path | Iterable[str] | Iterable[dict]) -> Transcript:
-    """Parse a stream-json transcript (path, text or iterable of lines/events); `codex exec --json` too."""
+    """Parse a stream-json transcript (path, text or iterable of lines/events); `codex exec --json` and agy too."""
     t = Transcript()
     by_id: dict[str, Call] = {}
     events = list(_events(source))  # type: ignore[arg-type]
     if any(ev.get("type") == "thread.started" for ev in events[:3]):
         return _load_codex(events, t)
+    if any(ev.get("event") == "init" for ev in events[:3]):
+        return _load_agy(events, t)
     for ev in events:
         kind = ev.get("type")
         if kind == "system" and ev.get("subtype") == "init":
@@ -580,6 +653,35 @@ def _is_project_read(c: Call) -> bool:
                for seg in _pipeline_heads(c.command))
 
 
+# rf-mcp's saved session output (repl-output-files): <output folder>/rf-mcp/<session id>/NNN-<kind>.<ext>
+_SAVED_OUTPUT = re.compile(r"rf-mcp[\\/]+(?:repl|debug)-\w+")
+_WHOLE_FILE_PROGRAMS = {"cat", "type", "get-content", "gc", "more", "less", "nl"}
+_PARTIAL_READ = re.compile(r"\s-(?:TotalCount|Head|Tail|First|Last)\b", re.I)  # Get-Content -TotalCount 90: some lines
+
+
+def _saved_output_read(c: Call) -> str | None:
+    """'search' or 'whole' for a read, search or shell call on a saved output file; None for anything else."""
+    if c.name in ("Read", "NotebookRead"):
+        if not _SAVED_OUTPUT.search(str(c.input.get("file_path") or c.input.get("path") or "")):
+            return None
+        return "search" if c.input.get("offset") or c.input.get("limit") else "whole"
+    if c.name in ("Grep", "Glob"):
+        target = " ".join(str(c.input.get(k) or "") for k in ("path", "glob", "pattern"))
+        return "search" if _SAVED_OUTPUT.search(target) else None
+    if not _SAVED_OUTPUT.search(c.command):
+        return None
+    pipelines = [p.strip() for p in re.split(r"\|\||&&|[;\n]", c.command) if _SAVED_OUTPUT.search(p)]
+    whole = any("|" not in p and _program(p)[0] in _WHOLE_FILE_PROGRAMS and not _PARTIAL_READ.search(p)
+                for p in pipelines)
+    return "whole" if whole else "search"
+
+
+def saved_output_reads(t: Transcript) -> dict:
+    """Reads and searches of rf-mcp's saved output files: calls, characters read back, and whole-file reads."""
+    kinds = [(c, k) for c in t.calls if (k := _saved_output_read(c))]
+    return dict(calls=len(kinds), chars=sum(len(c.result) for c, _ in kinds), whole=sum(k == "whole" for _, k in kinds))
+
+
 def _is_results_call(c: Call) -> bool:
     if c.name == "rf_results":
         return True
@@ -713,6 +815,7 @@ def process_grades(t: Transcript, why_failed: bool = False) -> dict:
         unverified_finish=unverified_finish(t),
         install_attempts=install_attempts(t),
         unreported_client_runs=unreported_client_runs(t),
+        saved_output_reads=saved_output_reads(t),
         **pitfall_counts(t),
     )
     if why_failed:
@@ -739,7 +842,10 @@ _KEEP = [re.compile(p) for p in (
 def trim_transcript(source: str | Path | Iterable[str]) -> list[dict]:
     """Keep only the events and fields the graders read, so recorded transcripts stay small."""
     out: list[dict] = []
-    for ev in _events(source):  # type: ignore[arg-type]
+    events = list(_events(source))  # type: ignore[arg-type]
+    if any(ev.get("event") == "init" for ev in events[:3]):
+        return _trim_agy(events)
+    for ev in events:
         kind = ev.get("type")
         if kind == "system" and ev.get("subtype") == "init":
             out.append({"type": "system", "subtype": "init", "cwd": ev.get("cwd"), "model": ev.get("model")})
@@ -767,6 +873,37 @@ def trim_transcript(source: str | Path | Iterable[str]) -> list[dict]:
                     blocks.append({"type": "text", "text": b.get("text", "")[:200]})
             if blocks:
                 out.append({"type": kind, "message": {"content": blocks}})
+    return out
+
+
+def _trim_agy(events: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for ev in events:
+        kind = ev.get("event")
+        if kind == "init":
+            init = ev.get("init") or {}
+            out.append({"event": "init", "init": {"cwd": init.get("cwd"), "model": init.get("model")}})
+        elif kind == "result":
+            r = ev.get("result") or {}
+            out.append({"event": "result", "result": {"status": r.get("status"), "response": str(r.get("response") or "")[:2000],
+                                                      "usage": r.get("usage")}})
+        elif kind == "step_update":
+            s = ev.get("step_update") or {}
+            keep = {k: s.get(k) for k in ("step_index", "state", "step_type", "tool_name") if s.get(k) is not None}
+            if s.get("step_type") == "agent_response" and (s.get("state") == "DONE" or s.get("text_delta")):
+                out.append({"event": kind, "step_update": {**keep, **({"text_delta": s["text_delta"][:200]}
+                                                                      if s.get("text_delta") else {})}})
+            elif s.get("step_type") == "tool" and s.get("state") in ("DONE", "ERROR"):
+                info = dict(s.get("tool_info") or {})
+                info["parameters"] = {k: (v[:200] + "...") if isinstance(v, str) and len(v) > 200 else v
+                                      for k, v in (info.get("parameters") or {}).items()}
+                text = info.get("output") if isinstance(info.get("output"), str) else json.dumps(info.get("output"))
+                found = [m.group(0) for rx in _KEEP for m in rx.finditer(text or "")]
+                info["output"] = " | ".join(dict.fromkeys([(text or "")[:80]] + [f if len(f) <= 120 else f"{f[:60]} ~ {f[-60:]}"
+                                                                                for f in found]))
+                if isinstance(info.get("error"), dict):
+                    info["error"] = {"type": info["error"].get("type"), "message": str(info["error"].get("message"))[:200]}
+                out.append({"event": kind, "step_update": {**keep, "tool_info": info}})
     return out
 
 

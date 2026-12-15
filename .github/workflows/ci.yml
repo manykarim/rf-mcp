@@ -47,6 +47,55 @@ jobs:
           path: results/pytest.xml
           if-no-files-found: ignore
 
+  integration:
+    # The tests marked `integration` (cookbook snippets, Browser REPL) against Browser, SeleniumLibrary,
+    # RequestsLibrary and a Playwright Chromium, in their own environment from scripts/setup_test_envs.py.
+    # Never install those libraries into the dev venv of the other jobs: tests there expect them absent.
+    # --fail-on-skip: a skip here means a broken setup, so it fails the job (change: run-skipped-tests).
+    name: Integration (ubuntu-latest, 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: 'latest'
+
+      - name: Setup Python 3.12 (via uv)
+        run: uv python install 3.12
+
+      - name: Install dependencies (dev)
+        run: uv sync --python 3.12 --group dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: .test-envs/ms-playwright
+          # The script pins the Browser version, so a new version changes the key.
+          key: playwright-${{ runner.os }}-${{ hashFiles('scripts/setup_test_envs.py') }}
+
+      - name: Create the integration environment
+        run: uv run --python 3.12 python scripts/setup_test_envs.py --with-deps --github-env
+
+      - name: Run integration tests
+        run: uv run --python 3.12 pytest -m integration --fail-on-skip -rs --junitxml=results/integration.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-integration
+          path: results/integration.xml
+          if-no-files-found: ignore
+
   typecheck:
     # A correctness gate like the tests: any type error fails the build. Unlike the
     # quality job below, whose findings never fail it (change: require-fastmcp-4-2).

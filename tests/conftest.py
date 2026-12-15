@@ -1,4 +1,4 @@
-"""Shared fixtures: a fake official skills package and a plugin repository for `--skills-dir`."""
+"""Shared fixtures: a fake official skills package and a plugin repository for `--skills-dir`; `--fail-on-skip`."""
 
 from __future__ import annotations
 
@@ -202,3 +202,46 @@ def make_plugin_repo(base: Path, plugins: dict[str, dict[str, Any]]) -> Path:
 def plugin_repo(tmp_path: Path) -> Callable[..., Path]:
     """Build a `--skills-dir` plugin repository: `plugin_repo({"acme": {"skills": {...}, "libraries": [...]}})`."""
     return lambda plugins, name="acme-skills": make_plugin_repo(tmp_path / name, plugins)
+
+
+
+# --- run-skipped-tests: `--fail-on-skip` -------------------------------------------------------------------------
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--fail-on-skip", action="store_true",
+                     help="fail the run when any test is skipped, and list each skipped test with its reason")
+
+
+class _FailOnSkip:
+    """Collects skipped tests and modules; at the end, a run that skipped any fails and names them."""
+
+    def __init__(self) -> None:
+        self.skipped: list[tuple[str, str]] = []
+
+    def _record(self, report: pytest.CollectReport | pytest.TestReport) -> None:
+        if report.skipped and not hasattr(report, "wasxfail"):
+            longrepr = report.longrepr
+            reason = str(longrepr[2]) if isinstance(longrepr, tuple) else str(longrepr)
+            self.skipped.append((report.nodeid, reason.removeprefix("Skipped: ")))
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        self._record(report)
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        self._record(report)
+
+    def pytest_sessionfinish(self, session: pytest.Session) -> None:
+        if self.skipped and session.exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+    def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        if self.skipped:
+            terminalreporter.section("--fail-on-skip: skipped tests fail this run", red=True)
+            for nodeid, reason in self.skipped:
+                terminalreporter.write_line(f"SKIPPED {nodeid}: {reason}")
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if config.getoption("--fail-on-skip", default=False):
+        config.pluginmanager.register(_FailOnSkip(), "fail-on-skip")

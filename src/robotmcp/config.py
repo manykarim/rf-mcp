@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import os
 import shutil
@@ -22,6 +23,7 @@ ExecutionMode = Literal["server", "client", "auto"]
 ResolvedMode = Literal["server", "client"]
 ShellKind = Literal["powershell", "bash"]
 TransportKind = Literal["stdio", "http", "sse"]
+OutputFiles = Literal["auto", "on", "off"]
 
 # robotcode's own project markers, in its order (robotcode.robot.config.loader.find_project_root).
 PROJECT_ROOT_MARKERS = (".robot.toml", "robot.toml", "pyproject.toml", ".git", ".hg")
@@ -75,6 +77,10 @@ class ServerConfig(BaseModel):
     session_idle_timeout_minutes: int = 15
     session_command_timeout_seconds: int = 60
     max_output_chars: int = 20000
+    # Large REPL/debug output saved to files the agent searches (repl-output-files). `auto`: stdio only, where the agent
+    # runs on the server's machine. An HTTP server may serve other machines, even on a loopback address behind a
+    # proxy, and saved output can hold secrets, so it writes files only with `on`.
+    output_files: OutputFiles = "auto"
     # RF_MCP_SKILL_POINTERS=0: no project_skills on first results and no skill links on hints (for comparisons).
     skill_pointers: bool = True
     # Where the official skills come from: `bundled` (the robotframework-plugins package) or a ref of
@@ -107,6 +113,13 @@ class ServerConfig(BaseModel):
     def confined(self) -> bool:
         """HTTP and SSE servers keep calls inside the startup root; stdio does not (the agent has a shell there)."""
         return self.transport in ("http", "sse")
+
+    @property
+    def saves_output_files(self) -> bool:
+        """Whether large session output goes to files (see `output_files`)."""
+        if self.output_files != "auto":
+            return self.output_files == "on"
+        return self.transport == "stdio"
 
     @property
     def has_auth(self) -> bool:
@@ -264,6 +277,14 @@ class ServerConfig(BaseModel):
             help="Default shell syntax for client mode command generation.",
         )
         parser.add_argument(
+            "--output-files",
+            choices=["auto", "on", "off"],
+            default=None,
+            help="Save REPL/debug output over 1,500 characters to files under the project's output folder and return "
+            "the path (default auto: on for stdio only, where the agent runs on the server's machine). "
+            "Env: RF_MCP_OUTPUT_FILES.",
+        )
+        parser.add_argument(
             "--transport",
             choices=["stdio", "http", "sse"],
             default=None,
@@ -414,6 +435,10 @@ class ServerConfig(BaseModel):
         )
 
         host = ns.host or environ.get("RF_MCP_HOST", "127.0.0.1")
+        output_files_raw = (ns.output_files or environ.get("RF_MCP_OUTPUT_FILES") or "auto").strip().lower()
+        output_files: OutputFiles = (
+            output_files_raw if output_files_raw in ("auto", "on", "off") else "auto"  # type: ignore[assignment]
+        )
         port_raw = ns.port if ns.port is not None else environ.get("RF_MCP_PORT", "8000")
         port = int(port_raw)
 
@@ -455,6 +480,7 @@ class ServerConfig(BaseModel):
             port=port,
             session_idle_timeout_minutes=int(idle_raw),
             session_command_timeout_seconds=int(timeout_raw),
+            output_files=output_files,
             skill_pointers=environ.get("RF_MCP_SKILL_POINTERS", "1").strip().lower() not in ("0", "false", "no", "off"),
             official_skills=(ns.official_skills or environ.get("RF_MCP_OFFICIAL_SKILLS") or "bundled").strip() or "bundled",
             official_skills_refresh_hours=_refresh_hours(environ.get("RF_MCP_OFFICIAL_SKILLS_REFRESH")),
@@ -471,6 +497,17 @@ class ServerConfig(BaseModel):
             allowed_origins=_list_setting(ns.allowed_origins, environ.get("RF_MCP_ALLOWED_ORIGINS")),
             container_root=(ns.container_root or environ.get("RF_MCP_CONTAINER_ROOT") or "/work").strip() or "/work",
         )
+
+
+def is_loopback(host: str) -> bool:
+    """Whether a bind address only accepts local connections (127.0.0.0/8, ::1, localhost)."""
+    name = host.strip().strip("[]").lower()
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
 
 
 def _list_setting(flags: Sequence[str] | None, env_value: str | None) -> list[str]:

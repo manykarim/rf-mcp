@@ -45,6 +45,33 @@ Without a mounted folder the agent can still work: it sends the files it changed
 A call's paths must stay inside `/workspace`, and one call synchronizes at most 200 files and 5 MB. A `.robot` file
 can still run any code inside the container, so treat the token like a password.
 
+## What the server keeps
+
+A runner keeps what the tests and the agent leave in `/workspace`, and rf-mcp does not delete it:
+
+- **Files sent with `files`** stay below `/workspace` as they were written, credentials in variable files included.
+- **Results** of `rf_run` (and of `rf_debug` with `keep_outputs`): `output.xml`, `log.html`, `report.html`,
+  screenshots, `playwright-log.txt`. Robot Framework logs keyword arguments, so a value a test types is in
+  `output.xml` and `log.html`: Browser's `Fill Text    id=password    ${PASSWORD}` logs the password. Use
+  `Fill Secret` or `Type Secret` for secrets, and keep them out of `Log`.
+- **`.robotcode_cache/`**, robotcode's analysis cache of the project.
+- **While a session is open**, the browser's profile (cookies, local storage) and robotcode's session file are in `/tmp`.
+
+Saved `rf_repl` and `rf_debug` output (`results/rf-mcp/`) is written only with `--output-files on`; it is off by
+default on HTTP. With it on, stopping a session removes its folder, and the folders of sessions that ended without a
+stop (idle timeout, a lost client, a crash) are removed when a session starts or stops, and at server start.
+
+Without a mounted folder, `/workspace` is an anonymous volume. `docker run --rm` removes it with the container, and
+`docker rm -v` removes a stopped container's. To keep nothing on disk at all, mount `/workspace` in memory:
+
+```bash
+docker run --rm --shm-size=1g -p 8000:8000 -e RF_MCP_TOKEN --tmpfs /workspace:uid=1000,mode=700 ghcr.io/manykarim/rf-mcp
+```
+
+For a server shared by several people, a [central server](CONFIGURATION.md#central-server) in client mode keeps no
+project data: the agent runs robotcode on its own machine, the server never sees the files or the output, and the
+`files` argument is ignored.
+
 ## Watch the browser (VNC image)
 
 ```bash
@@ -83,7 +110,7 @@ FROM ghcr.io/manykarim/rf-mcp
 RUN uv pip install --python /app/.venv/bin/python robotframework-databaselibrary
 ```
 
-The build fails unless `robotmcp --version` and `robotcode --version` succeed in the finished image.
+The build fails unless `robotmcp --version` and `robotcode --version` succeed in the finished image and a REPL session starts and stops (robotcode keeps session files in `XDG_RUNTIME_DIR`, which the images set to `/tmp/runtime-appuser`).
 
 ## Server options
 
@@ -107,7 +134,7 @@ but no rf-mcp. A minimal image:
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install --no-cache-dir "robotcode[all]>=2.9.0.dev230" robotframework-requests
+RUN pip install --no-cache-dir "robotcode[all]>=2.9.0" robotframework-requests
 WORKDIR /work
 ```
 

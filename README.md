@@ -8,7 +8,7 @@
 > install it from GitHub:
 >
 > ```bash
-> uv add --dev "rf-mcp @ git+https://github.com/manykarim/rf-mcp" "robotcode[all]>=2.9.0.dev230"
+> uv add --dev "rf-mcp @ git+https://github.com/manykarim/rf-mcp" "robotcode[all]>=2.9.0"
 > ```
 >
 > **Using rf-mcp 0.36.x or earlier?** Install it as a tool and register it with your coding agents:
@@ -20,7 +20,7 @@
 >
 > The full 0.36 documentation is at the [`v0.36.0` tag](https://github.com/manykarim/rf-mcp/tree/v0.36.0).
 
-`rf-mcp` is a lean, customizable Model Context Protocol (MCP) server built on **[RobotCode](https://robotcode.io/) (`>=2.9.0.dev230`) CLI**, **`robotcode session`**, and **FastMCP Skills over MCP (SEP-2640)**.
+`rf-mcp` is a lean, customizable Model Context Protocol (MCP) server built on **[RobotCode](https://robotcode.io/) (`>=2.9.0`) CLI**, **`robotcode session`**, and **FastMCP Skills over MCP (SEP-2640)**.
 
 It empowers coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity (`agy`)**, **GitHub Copilot**, **OpenCode**) to discover, analyze, document, author (`repl`), debug (`robot-debug`), execute, and maintain Robot Framework tests and tasks across local machines, remote test runners, zero-daemon remote MCP setups, and CI pipelines.
 
@@ -61,9 +61,8 @@ It empowers coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravi
 ## Installation & Quick Start
 
 rf-mcp needs Python 3.11+ and [uv](https://docs.astral.sh/uv/) 0.12 or newer (`uv self update`). It runs
-`robotcode[all]>=2.9.0.dev230` (currently a pre-release) in your project's own environment, so it sees the libraries
-and `robot.toml` your tests use. Older uv versions (0.9 is confirmed) refuse robotcode's pre-release sub-packages
-during the install unless `--prerelease=allow` is passed.
+`robotcode[all]>=2.9.0` in your project's own environment, so it sees the libraries and `robot.toml` your tests
+use.
 
 rf-mcp installs the official Robot Framework skills with it: the
 [`robotframework-plugins`](https://github.com/MarketSquare/robotframework-plugins) package (5.0.0 or newer). Its
@@ -93,14 +92,12 @@ through uv without changing the project. See
 ### Option B: install into the project
 
 ```bash
-uv add --dev rf-mcp "robotcode[all]>=2.9.0.dev230"
+uv add --dev rf-mcp "robotcode[all]>=2.9.0"
 rf-mcp init --agent all --write                 # writes .mcp.json, .codex/config.toml, .vscode/mcp.json, ...
 ```
 
 The project files `init` writes start `uv run rf-mcp` and contain no paths, so they can be committed and work in
-every clone. With pip: `pip install rf-mcp "robotcode[all]>=2.9.0.dev230"`. Name robotcode with its pre-release
-version as shown: `--prerelease=allow` or `pip --pre` would also pull pre-releases of every other dependency (for
-example FastMCP alphas).
+every clone. With pip: `pip install rf-mcp "robotcode[all]>=2.9.0"`.
 
 ### Check and customize
 
@@ -176,18 +173,41 @@ applies_to = ["runtime", "static"]  # default; "static" = rf_analyze diagnostics
 
 A file that does not parse, or a rule with an invalid regular expression, is skipped with a warning naming the file, line and rule id; the valid rules and all built-in rules stay active. `rf-mcp doctor` and the server instructions report the skipped entries.
 
-### 3. Verified cookbook snippets
+### 3. OpenTelemetry Export
+Install `rf-mcp[otel]` and pass `--otel-endpoint http://localhost:4318` (or set `OTEL_EXPORTER_OTLP_ENDPOINT`) to export traces and metrics over OTLP.
 
-Every snippet in the built-in `rf-locators` shadow DOM / iframe reference and in `rf-requests` is executed by `tests/test_cookbook.py` (suites in `tests/cookbook/`) against local fixtures: a widget page with open, nested and closed shadow roots and same-origin, nested, cross-origin and shadow-hosted iframes (`tests/fixtures/web/`), and a strict REST/SOAP/GraphQL "ledger" API (`tests/fixtures/ledger/`). The suites need libraries rf-mcp does not depend on and are skipped unless available:
+---
+
+## Running the full test suite
+
+`uv sync --group dev` and `uv run pytest` run the unit and end-to-end tests. Tests that need more than the dev environment are skipped, and each skip names what enables it.
+
+**Integration tests** (marker `integration`) need libraries rf-mcp does not depend on:
+- every snippet of the built-in `rf-locators` shadow DOM / iframe reference and of `rf-requests` runs in `tests/test_cookbook.py` (suites in `tests/cookbook/`), against a widget page with open, nested and closed shadow roots and same-origin, nested, cross-origin and shadow-hosted iframes (`tests/fixtures/web/`), and against a strict REST/SOAP/GraphQL "ledger" API (`tests/fixtures/ledger/`);
+- two REPL tests drive a real Browser and SeleniumLibrary environment (`tests/test_output_files.py`, `tests/test_import_on_miss.py`).
+
+One script creates their environment in `.test-envs/` (git-ignored) and prints the variables to set, for bash and PowerShell. It needs Node.js for `rfbrowser init`:
 
 ```bash
-RF_MCP_COOKBOOK_PYTHON=/path/to/venv-with-requests-browser-selenium/python \
-RF_MCP_FIXTURE_PYTHON=/path/to/venv-with-fastapi-uvicorn-strawberry/python \
-uv run pytest tests/test_cookbook.py
+uv run python scripts/setup_test_envs.py          # add --with-deps on Linux for Chromium's system packages
+# set the printed variables, then:
+uv run pytest -m integration --fail-on-skip -rs
 ```
 
-### 4. OpenTelemetry Export
-Install `rf-mcp[otel]` and pass `--otel-endpoint http://localhost:4318` (or set `OTEL_EXPORTER_OTLP_ENDPOINT`) to export traces and metrics over OTLP.
+`--fail-on-skip` fails the run when any test is skipped and lists each with its reason. CI's `integration` job runs the tests this way.
+
+| Variable | Enables |
+| --- | --- |
+| `RF_MCP_COOKBOOK_PYTHON` | Cookbook suites: a Python with robotframework, robotframework-requests, robotframework-browser (after `rfbrowser init`) and robotframework-seleniumlibrary (with Chrome). Default: the interpreter running pytest. |
+| `RF_MCP_FIXTURE_PYTHON` | The ledger API fixture: a Python with fastapi, uvicorn, python-multipart and strawberry-graphql. Default: the interpreter running pytest. |
+| `RF_MCP_WEB_PYTHON` | The Browser REPL tests: a Python with Browser and SeleniumLibrary and robotcode 2.9.0 or newer. Default: `RF_MCP_COOKBOOK_PYTHON`. |
+| `PLAYWRIGHT_BROWSERS_PATH` | Where `rfbrowser init` put the Playwright browsers, when not inside the Browser package. Without it, Browser tests skip with `Executable doesn't exist`. |
+| `RF_MCP_LIVE_FETCH=1` | `tests/test_official_package.py -k live`: `rf-mcp update-skills` downloads `stable` and `main` from GitHub. Set `GITHUB_TOKEN` against rate limits. CI runs it weekly. |
+
+Platform skips remain:
+- the cmd.exe, cp1252 and drive-letter checks run only on Windows;
+- the container round trip needs Docker with Linux containers (Ubuntu CI or WSL; not macOS or Windows runners);
+- the symlink check on Windows needs Developer Mode or an administrator shell.
 
 ---
 

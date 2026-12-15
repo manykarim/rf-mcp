@@ -328,3 +328,24 @@ def test_container_root_setting() -> None:
     assert ServerConfig.from_env_and_args(argv=[], env={"RF_MCP_CONTAINER_ROOT": "/src"}).container_root == "/src"
     cfg = ServerConfig.from_env_and_args(argv=["--container-root", "/app"], env={"RF_MCP_CONTAINER_ROOT": "/src"})
     assert cfg.container_root == "/app"
+
+
+@pytest.mark.parametrize(("argv", "env", "expected"), [
+    ([], {}, True),  # stdio: the agent shares the server's disk
+    # HTTP, even on loopback: a proxy on the same host may serve other machines, and nobody would read the files
+    (["--transport", "http", "--host", "127.0.0.1"], {}, False),
+    (["--transport", "http", "--host", "localhost"], {}, False),
+    (["--transport", "sse", "--host", "::1"], {}, False),
+    (["--transport", "http", "--host", "0.0.0.0", "--allow-unauthenticated"], {}, False),
+    (["--transport", "http", "--host", "127.0.0.1", "--output-files", "on"], {}, True),
+    (["--transport", "http", "--host", "0.0.0.0", "--output-files", "on"], {}, True),  # a shared volume
+    (["--output-files", "off"], {}, False),
+    ([], {"RF_MCP_OUTPUT_FILES": "OFF"}, False),
+    (["--output-files", "auto"], {"RF_MCP_OUTPUT_FILES": "off"}, True),  # the flag wins over the environment
+    ([], {"RF_MCP_OUTPUT_FILES": "sometimes"}, True),  # unknown value: auto
+])
+def test_output_files_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], env: dict[str, str],
+                              expected: bool) -> None:
+    monkeypatch.chdir(tmp_path)
+    cfg = ServerConfig.from_env_and_args(argv=argv, env=env)
+    assert cfg.saves_output_files is expected

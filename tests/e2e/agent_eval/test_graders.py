@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -311,9 +312,9 @@ def test_report_renders_table(tmp_path):
 
 
 def test_suites_and_jobs():
-    assert {k: len(v.scenarios) for k, v in SUITES.items()} == {"baseline": 7, "demoshop": 4, "fixtures": 3, "api": 4}
+    assert {k: len(v.scenarios) for k, v in SUITES.items()} == {"baseline": 8, "demoshop": 4, "fixtures": 3, "api": 4}
     conds = parse_conditions("mcp,cli", {})
-    assert len(make_jobs(SUITES["baseline"], list(SUITES["baseline"].scenarios), ["haiku", "sonnet"], conds, 1)) == 28
+    assert len(make_jobs(SUITES["baseline"], list(SUITES["baseline"].scenarios), ["haiku", "sonnet"], conds, 1)) == 32
     assert len(make_jobs(SUITES["demoshop"], list(SUITES["demoshop"].scenarios), ["haiku", "sonnet"], conds, 1)) == 16
     with pytest.raises(ValueError):
         parse_conditions("mcp:does-not-exist", {})
@@ -526,3 +527,174 @@ def test_install_attempts() -> None:
 def test_client_condition_parses() -> None:
     (cond,) = parse_conditions("client", {})
     assert cond.label == "mcp-client" and cond.kind == "client"
+
+
+# ------------------------------------------------------------------------------------- agy, mcp@<label>, --guard
+
+AGY_RECORDING = RECORDED / "s6_web_author__agy-gemini-4-hydrogen-low__mcp-sync.jsonl"
+
+
+def test_agy_transcript_maps_to_claude_style_calls() -> None:
+    t = G.load_transcript(AGY_RECORDING)
+    assert t.cwd.endswith("s6_web_author__agy-gemini-4-hydrogen-low__mcp-sync__r1")
+    repl = t.named("rf_repl")
+    assert len(repl) == 8 and [c.action for c in repl[:3]] == ["start", "start", "send"]
+    # arguments the server rejected end in state ERROR and count as failed calls
+    assert repl[0].is_error and "imports" in repl[0].result
+    assert repl[2].is_error and "input" in repl[2].result
+    assert not repl[1].is_error and '"session_id"' in repl[1].result
+    assert repl[4].statement.startswith("Import Library    Browser")
+    assert [c.full_name for c in t.calls if c.full_name in ("Read", "Write")] == ["Read"] * 3 + ["Write"]
+    m = G.run_metrics(t)
+    assert (m["num_turns"], m["in_tokens"], m["out_tokens"], m["tool_errors"]) == (13, 49828 + 257609, 3750 + 983, 4)
+    assert m["tools"]["mcp__rf-mcp__rf_run"] == 1
+    assert t.final.startswith("Created and verified")
+
+
+SNAP = "C:/lab/run/results/rf-mcp/repl-1a2b3c4d/003-snapshot.yml"
+
+
+@pytest.mark.parametrize("call, kind", [
+    (("Bash", {"command": f'grep -n -i "make" {SNAP}'}, "12: - combobox \"Make\""), "search"),
+    (("PowerShell", {"command": 'Select-String -Path "results\\rf-mcp\\repl-1a2b3c4d\\004-html.html" -Pattern id='}, "x"),
+     "search"),
+    (("PowerShell", {"command": "Get-Content results\\rf-mcp\\repl-1a2b3c4d\\004-html.html | Select-String make"}, "x"),
+     "search"),
+    (("Bash", {"command": f"cat {SNAP}"}, "x" * 40), "whole"),
+    (("PowerShell", {"command": "Get-Content 'results\\rf-mcp\\repl-1a2b3c4d\\007-json.json' -TotalCount 90"}, "x"),
+     "search"),
+    (("PowerShell", {"command": "Get-Content 'results/rf-mcp/repl-1a2b3c4d/008-html.html'"}, "x" * 9), "whole"),
+    (("Read", {"file_path": SNAP}, "x" * 40), "whole"),
+    (("Read", {"file_path": SNAP, "offset": 10, "limit": 20}, "x"), "search"),
+    (("Grep", {"pattern": "textbox", "path": "results/rf-mcp/repl-1a2b3c4d"}, "x"), "search"),
+])
+def test_saved_output_reads(call, kind):
+    g = G.saved_output_reads(tx(call))
+    assert g == {"calls": 1, "chars": len(call[2]), "whole": int(kind == "whole")}
+
+
+@pytest.mark.parametrize("call", [
+    ("Read", {"file_path": f"{ROOT}/tests/web/insurance.robot"}, "x"),
+    ("Bash", {"command": "grep -rn Browser C:/workspace/rf-mcp/src"}, "x"),
+    ("rf_repl", {"action": "send", "session_id": "repl-1a2b3c4d", "statement": "Get Url"}, "x"),
+])
+def test_unrelated_reads_are_not_saved_output_reads(call):
+    assert G.saved_output_reads(tx(call)) == {"calls": 0, "chars": 0, "whole": 0}
+
+
+def test_saved_output_reads_in_process_grades():
+    g = G.process_grades(tx(("Bash", {"command": f"grep -n Make {SNAP}"}, "12: Make")))
+    assert g["saved_output_reads"] == {"calls": 1, "chars": 8, "whole": 0} and g["flags"] == []
+
+
+def test_agy_saved_output_reads():
+    events = [{"event": "init", "init": {"cwd": ROOT}}]
+    for i, (tool, params) in enumerate((("grep_search", {"SearchPath": SNAP, "Query": "Make"}),
+                                        ("read_file", {"AbsolutePath": SNAP}),
+                                        ("read_file", {"AbsolutePath": SNAP, "StartLine": 5, "EndLine": 9}))):
+        events.append({"event": "step_update", "step_update": {
+            "step_index": i, "step_type": "tool", "state": "DONE",
+            "tool_info": {"name": tool, "parameters": params, "output": "abc"}}})
+    t = G.load_transcript([json.dumps(e) for e in events])
+    assert [c.full_name for c in t.calls] == ["Grep", "Read", "Read"]
+    assert G.saved_output_reads(t) == {"calls": 3, "chars": 9, "whole": 1}
+
+
+def test_agy_trim_keeps_grades(tmp_path: Path) -> None:
+    events = G.trim_transcript(AGY_RECORDING)
+    assert events[0]["event"] == "init"
+    again = G.load_transcript([json.dumps(e) for e in events])
+    assert G.run_metrics(again) == G.run_metrics(G.load_transcript(AGY_RECORDING))
+
+
+def test_agy_model_names() -> None:
+    from .env import agy_model, resolve_model
+
+    assert agy_model("agy-gemini-4-hydrogen-low") == "gemini-4-hydrogen-low"
+    assert resolve_model("agy-gemini-4-hydrogen-low") == "gemini-4-hydrogen-low"
+    assert agy_model("haiku") is None
+
+
+def _clean_eval_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("RF_EVAL_PYTHON", "RF_EVAL_BASELINE_PYTHON", "RF_EVAL_RUNS_DIR", "RF_EVAL_CLI_SKILL_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("RF_EVAL_AGY", "agy")
+
+
+def test_dry_run_agy_writes_project_mcp_config_and_syncs_skills(tmp_path, monkeypatch, capsys):
+    _clean_eval_env(monkeypatch)
+    rc = main(["baseline", "--scenarios", "s3_analyze", "--models", "agy-gemini-4-hydrogen-low", "--conditions", "mcp+sync",
+               "--out", str(tmp_path / "out"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    project = tmp_path / "out" / "projects" / "s3_analyze__agy-gemini-4-hydrogen-low__mcp-sync__r1"
+    cfg = json.loads((project / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
+    assert "--root" in cfg["mcpServers"]["rf-mcp"]["args"]
+    assert (project / ".agents" / "skills" / "rf-robotcode" / "SKILL.md").is_file()
+    assert "agy --model gemini-4-hydrogen-low --mode auto --output-format stream-json --print-timeout 0s -p" in out
+
+
+def test_rf_mcp_checkout_conditions(tmp_path: Path) -> None:
+    (tmp_path / "main" / "src" / "robotmcp").mkdir(parents=True)
+    conds = parse_conditions("mcp,mcp@main,mcp+sync@main", {}, {"main": str(tmp_path / "main")})
+    assert [(c.label, c.setup, c.checkout) for c in conds] == [
+        ("mcp", (), None), ("mcp-main", (), (tmp_path / "main").resolve()),
+        ("mcp-sync-main", ("sync",), (tmp_path / "main").resolve())]
+    with pytest.raises(ValueError, match="--rf-mcp other="):
+        parse_conditions("mcp@other", {}, {"main": str(tmp_path / "main")})
+    with pytest.raises(ValueError, match="--rf-mcp nosrc="):
+        parse_conditions("mcp@nosrc", {}, {"nosrc": str(tmp_path)})
+    with pytest.raises(ValueError):
+        parse_conditions("cli@main", {}, {"main": str(tmp_path / "main")})
+
+
+def test_rf_mcp_checkout_serving() -> None:
+    from .env import ProjectEnv
+
+    checkout = Path("C:/lab/rf-mcp-main")
+    env = ProjectEnv()
+    env.serves_rf_mcp = lambda: True  # type: ignore[method-assign]
+    server = env.mcp_server(Path("C:/lab/run"), checkout=checkout)
+    assert server["args"][:2] == ["-m", "robotmcp"] and server["env"]["PYTHONPATH"] == str(checkout / "src")
+    assert "PYTHONPATH" not in env.mcp_server(Path("C:/lab/run"))["env"]
+    env.serves_rf_mcp = lambda: False  # type: ignore[method-assign]
+    args = env.mcp_server(Path("C:/lab/run"), checkout=checkout)["args"]
+    assert args[:4] == ["run", "--directory", str(checkout), "rf-mcp"]
+
+
+def test_dry_run_shows_both_rf_mcp_servers(tmp_path, monkeypatch, capsys):
+    _clean_eval_env(monkeypatch)
+    (tmp_path / "main" / "src" / "robotmcp").mkdir(parents=True)
+    rc = main(["baseline", "--scenarios", "s3_analyze", "--models", "haiku", "--conditions", "mcp,mcp@main",
+               "--rf-mcp", f"main={tmp_path / 'main'}", "--out", str(tmp_path / "out"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    this = json.loads((tmp_path / "out" / "s3_analyze__haiku__mcp__r1.mcp.json").read_text(encoding="utf-8"))
+    other = json.loads((tmp_path / "out" / "s3_analyze__haiku__mcp-main__r1.mcp.json").read_text(encoding="utf-8"))
+    assert str((tmp_path / "main").resolve()) in other["mcpServers"]["rf-mcp"]["args"]
+    assert str((tmp_path / "main").resolve()) not in this["mcpServers"]["rf-mcp"]["args"]
+
+
+@pytest.mark.parametrize(("guard", "on_path"), [(True, True), (False, False)])
+def test_guard_puts_shims_on_the_agent_path_for_mcp(guard, on_path, tmp_path, monkeypatch, capsys):
+    from .runner import Harness
+
+    _clean_eval_env(monkeypatch)
+    h = Harness(SUITES["baseline"], tmp_path / "out", dry_run=True, guard=guard)
+    assert h.execute(make_jobs(SUITES["baseline"], ["s3_analyze"], ["haiku"], parse_conditions("mcp", {}), 1), 1)
+    first = h.env.agent_env(h.shim_dir)["PATH"].split(os.pathsep)[0]
+    assert (first == str(tmp_path / "out" / "_guard")) is on_path
+    if guard:
+        assert (tmp_path / "out" / "_guard" / "uv.cmd").is_file()
+
+
+def test_dry_run_seeds_ux_tricentis(tmp_path, monkeypatch, capsys):
+    _clean_eval_env(monkeypatch)
+    rc = main(["baseline", "--scenarios", "ux_tricentis", "--models", "haiku", "--conditions", "mcp", "--guard",
+               "--out", str(tmp_path / "out"), "--dry-run"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert (tmp_path / "out" / "projects" / "ux_tricentis__haiku__mcp__r1" / "robot.toml").is_file()
+    prompt = (tmp_path / "out" / "ux_tricentis__haiku__mcp__r1.prompt.txt").read_text(encoding="utf-8")
+    assert "sampleapp.tricentis.com/101" in prompt and "tests/web/insurance.robot" in prompt
+    assert "pip/uv guard shims:" in out and "_guard" in out

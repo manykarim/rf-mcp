@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, AsyncIterator, Literal
@@ -152,9 +153,14 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
 
     @asynccontextmanager
     async def server_lifespan(_server: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        # Saved output an earlier run left behind (a crash, a stop without stopping its sessions); it asks robotcode,
+        # so it runs beside the start-up instead of delaying it.
+        sweeper = threading.Thread(target=session_runner.sweep_output_files, name="rf-mcp-sweep", daemon=True)
+        sweeper.start()
         try:
             yield {"config": cfg}
         finally:
+            sweeper.join(timeout=30)
             session_runner.stop_project_sessions()
 
     # Authentication applies to HTTP and SSE only; stdio is the agent's own process.
@@ -438,7 +444,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         sort: Annotated[str | None, Field(description="action='show'|'stats': sort field, e.g. 'elapsed', 'name', 'failed'.")] = None,
         by: Annotated[StrList | None, Field(description="action='stats': group by 'tag', 'suite' and/or 'status'.")] = None,
         top: Annotated[int | None, Field(description="action='show'|'stats': at most N entries.")] = None,
-        message_chars: Annotated[int | None, Field(description="action='show'|'diff': cut messages to N characters.")] = None,
+        message_chars: Annotated[int | None, Field(description="action='summary'|'show'|'diff': cut messages to the whole lines within N characters (0 = all).")] = None,
         extract_dir: Annotated[str | None, Field(description="action='log': copy screenshots and other artefacts into this folder.")] = None,
         output_path: Annotated[str | None, Field(description="Result file relative to root (default: the last run's); for 'diff' the newer file; for 'merge' the file to write.")] = None,
         baseline: Annotated[str | None, Field(description="action='diff': the older result file to compare against.")] = None,
@@ -520,12 +526,12 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
     def rf_repl(
         action: Annotated[
             Annotated[ReplAction, CaseInsensitive()],
-            Field(description="start, send, wait, status, result, interrupt, list, save, stop. Edited libraries and resources load after stop and a new start."),
+            Field(description="start, send, find, wait, status, result, interrupt, list, save, stop. Edited libraries and resources load after stop and a new start."),
         ] = "start",
         session_id: SessionId = None,
         statement: Annotated[
             str | None,
-            Field(description="action='send': one or more lines of Robot Framework steps, a FOR/IF/TRY block, or a dot command (.kw, .doc, .vars --user, .imports)."),
+            Field(description="action='send': one or more lines of Robot Framework steps, a FOR/IF/TRY block, or a dot command (.kw, .doc, .vars --user, .imports). action='find': text or regex to find in the session's last snapshot."),
         ] = None,
         save_path: Annotated[str | None, Field(description="action='save': .robot file to write.")] = None,
         test_name: Annotated[str | None, Field(description="action='save': name of the saved test.")] = None,
@@ -544,7 +550,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         target: TargetArg = None,
         shell: ShellArg = None,
     ) -> dict[str, Any]:
-        """Use when exploring a library, page or API, or authoring a new test, with no existing test in play. One session keeps imports and variables. A send may hold several lines: they run in order and stop at the first failure; a FOR/IF/TRY block goes in one send. Inspect with 'Get Aria Snapshot', '.kw <text>', '.doc <lib>', '.vars --user', '.imports'. 'save' writes the passing steps as a test. Mistake to avoid: Run Keywords cannot assign variables - send several lines instead."""
+        """Use when exploring a library, page or API, or authoring a new test, with no existing test in play. One session keeps imports and variables. A send may hold several lines: they run in order and stop at the first failure; a FOR/IF/TRY block goes in one send. Inspect with 'Get Aria Snapshot' of the form or section you work in, '.kw <text>', '.doc <lib>', '.vars --user'; 'find' searches the last snapshot. Long output is saved to a file: grep it, don't read it whole. 'save' writes the passing steps as a test. Mistake to avoid: Run Keywords cannot assign variables - send several lines instead."""
         mode = cfg.resolved_mode(target)
         synced = _sync(files, mode, root)
         with record_operation(
@@ -757,7 +763,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
                         keyword="robot" if operation == "run" else (command or operation),
                         error_text="\n".join(failures) if failures else text,
                     ),
-                    kind="runtime",
+                    kind="runtime" if operation == "run" else "session",
                 )
                 if hints:
                     out["hints"] = [h.model_dump() for h in hints]

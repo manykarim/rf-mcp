@@ -32,7 +32,7 @@ from packaging.version import InvalidVersion, Version
 
 logger = logging.getLogger(__name__)
 
-MIN_ROBOTCODE = "2.9.0.dev230"
+MIN_ROBOTCODE = "2.9.0"
 INSTALL_HINT = f'uv add --dev "robotcode[all]>={MIN_ROBOTCODE}"'
 CONFIG_FILE = Path(".robotframework") / "rf-mcp.toml"
 LAYER_PROBE_TIMEOUT_SECONDS = 300
@@ -69,8 +69,9 @@ def own_robotcode_version() -> str | None:
 def own_robotcode_requirements(pin: str | None = None) -> list[str]:
     """`robotcode[all]==<pin>` plus every robotcode sub-package installed next to rf-mcp, pinned exactly.
 
-    Naming each pre-release sub-package lets uv versions that do not treat a transitive exact pin as explicit
-    (uv 0.9 refuses `robotcode-core==2.9.0.dev115` under `robotcode[all]==2.9.0.dev115`) resolve the layer without
+    The exact sub-package pins keep the layer equal to rf-mcp's own robotcode. When rf-mcp runs a pre-release they
+    also let uv versions that do not treat a transitive exact pin as explicit (uv 0.9 refuses
+    `robotcode-core==2.9.0.dev115` under `robotcode[all]==2.9.0.dev115`) resolve the layer without
     `--prerelease=allow`, which would let pre-releases of unrelated dependencies in.
     """
     pin = pin or own_robotcode_version()

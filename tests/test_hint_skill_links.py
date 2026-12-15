@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import inspect
-import os
 from pathlib import Path
 
-import pytest
 from fastmcp.client import Client
 
 from robotmcp.config import ServerConfig
@@ -21,11 +19,6 @@ from tests.conftest import make_skill
 _LEGACY = {"mode": "legacy"} if "mode" in inspect.signature(Client.__init__).parameters else {}
 
 STRICT = "strict mode violation: getByText('Add') resolved to 2 elements"
-
-# A checkout of MarketSquare/robotframework-plugins at the commit rf-mcp's links were written against.
-OFFICIAL_PLUGINS_DIR = os.environ.get("RF_MCP_OFFICIAL_PLUGINS_DIR")
-OFFICIAL_PLUGINS_COMMIT = "37562367fc8c330db778ecadec287cef24054fc5"
-
 
 async def _diagnose(server, error_text: str, **args) -> dict:
     async with Client(server, **_LEGACY) as client:
@@ -123,26 +116,12 @@ _LINKED = [(rule.id, uri) for rule in BUILTIN_HINT_RULES for uri in rule.skills]
 _BUILTIN_SERVED = served_skills([BUILTIN_SKILLS_ROOT])
 
 
-def _official_served() -> dict[str, Path]:
-    base = Path(OFFICIAL_PLUGINS_DIR or "")
-    return served_skills(sorted((base / "plugins").glob("*/skills")))
-
-
 def test_every_linked_rule_has_a_builtin_fallback() -> None:
     linked = {rule.id for rule in BUILTIN_HINT_RULES if rule.skills}
     assert len(linked) >= 10
     for rule in BUILTIN_HINT_RULES:
         if rule.skills:
             assert any(resolve_skill_uri(u, _BUILTIN_SERVED) for u in rule.skills), rule.id
-
-
-@pytest.mark.skipif(not OFFICIAL_PLUGINS_DIR, reason=f"set RF_MCP_OFFICIAL_PLUGINS_DIR to a checkout of "
-                    f"MarketSquare/robotframework-plugins at {OFFICIAL_PLUGINS_COMMIT}")
-@pytest.mark.parametrize(("rule_id", "uri"), _LINKED, ids=[f"{r}:{u}" for r, u in _LINKED])
-def test_builtin_links_resolve(rule_id: str, uri: str) -> None:
-    official = _official_served()
-    assert official, f"no plugins/*/skills in {OFFICIAL_PLUGINS_DIR}"
-    assert resolve_skill_uri(uri, official) or resolve_skill_uri(uri, _BUILTIN_SERVED), f"{rule_id}: {uri}"
 
 
 def test_builtin_links_resolve_in_the_builtin_skills_when_they_name_them() -> None:

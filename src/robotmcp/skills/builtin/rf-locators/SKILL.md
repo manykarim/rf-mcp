@@ -11,12 +11,12 @@ In an `rf_repl` session with the page or app open:
 
 | Library | Inspect | Then check a candidate |
 |---|---|---|
-| Browser | `Get Aria Snapshot    css=body` (or a narrower container such as `main`, `header`, `form`) | `Get Element Count    <locator>` must be `1` |
+| Browser | `Get Aria Snapshot    id=<form id>` (or `css=form`, `role=dialog`: the part you work in; `css=body` only for a first look at a new page); `rf_repl action="find"` finds one element in the last snapshot | `Get Element Count    <locator>` must be `1` |
 | SeleniumLibrary | `Get Source` (large) or `Get WebElements    css:...` | `Get Element Count    <locator>` |
 | AppiumLibrary | `Get Source` | `Get Matching Xpath Count    <xpath>` |
 | PlatynUI | `Query    /app:*` then a scoped `Query` | `Query    <descriptor>    only_first=True` |
 
-The ARIA snapshot lists roles and accessible names (`button "Add to cart"`, `textbox "Email"`) - the most stable handles a page has. It shows open shadow content but each iframe only as `- iframe`: snapshot a frame through it with `Get Aria Snapshot    id=payframe >>> body`.
+The ARIA snapshot lists roles and accessible names (`button "Add to cart"`, `textbox "Email"`) - the most stable handles a page has. Scope it: a whole page is long, rf-mcp shortens a snapshot of more than 1,500 characters to its controls, and `main` can hold only the page header (Tricentis sample app). The whole snapshot is then saved to the file the response names (`output_files`): search it for a hidden label or option, e.g. `grep -n -i "engine" <file>` or `Select-String -Path <file> -Pattern engine`, instead of reading it whole. It shows open shadow content but each iframe only as `- iframe`: snapshot a frame through it with `Get Aria Snapshot    id=payframe >>> body`.
 
 ## Stability order (most stable first)
 

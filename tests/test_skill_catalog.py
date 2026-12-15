@@ -92,27 +92,6 @@ def test_each_library_gets_its_first_skill_before_any_second_one(plugin_repo) ->
     assert [m.skill for m in matches] == ["rf-requests", "rf-browser", "rf-requests-extra"]
 
 
-def test_the_pinned_official_catalogue_names_one_skill_per_library() -> None:
-    """Against a checkout of MarketSquare/robotframework-plugins (RF_MCP_OFFICIAL_PLUGINS_DIR), as in the evaluation."""
-    import os
-
-    import pytest
-
-    base = os.environ.get("RF_MCP_OFFICIAL_PLUGINS_DIR")
-    if not base:
-        pytest.skip("set RF_MCP_OFFICIAL_PLUGINS_DIR to a checkout of MarketSquare/robotframework-plugins")
-    from robotmcp.skills.provider import served_skills
-
-    entries = skills_dir_entries([Path(base)])
-    served = served_skills(sorted((Path(base) / "plugins").glob("*/skills")))
-    inventory = {"robotframework-browser": "20.6.0", "robotframework-requests": "0.9.7",
-                 "robotframework-seleniumlibrary": "6.9.0", "robotframework-appiumlibrary": "3.1"}
-    assert [(m.library, m.skill) for m in match(inventory, entries, served)] == [
-        ("RequestsLibrary", "rf-requests"), ("AppiumLibrary", "rf-appium"),
-        ("Browser", "rf-browser"), ("SeleniumLibrary", "rf-selenium"),
-    ]
-
-
 def test_company_catalogue_in_a_skills_folder(plugin_repo) -> None:
     repo = plugin_repo({"acme": {
         "skills": {"acme-robot": ()},

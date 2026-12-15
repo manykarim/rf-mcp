@@ -26,11 +26,16 @@ def build_parser() -> argparse.ArgumentParser:
     for name, spec in SUITES.items():
         p = sub.add_parser(name, help=f"run the {name} suite ({', '.join(spec.scenarios)})")
         p.add_argument("--scenarios", type=_csv, default=list(spec.scenarios), help="comma-separated subset")
-        p.add_argument("--models", type=_csv, default=spec.models, help="haiku, sonnet or model ids")
+        p.add_argument("--models", type=_csv, default=spec.models, help="haiku, sonnet, cx-<model>, agy-<model> or model ids")
         p.add_argument("--conditions", default=",".join(spec.conditions),
-                       help="mcp, cli, mcp:<skills label|dir> (comma-separated)")
+                       help="mcp, mcp+sync, cli, client, mcp:<skills label|dir>, mcp@<rf-mcp label>, "
+                            "mcp+sync@<rf-mcp label> (comma-separated)")
         p.add_argument("--skills", action="append", default=[], metavar="LABEL=DIR",
                        help="skills dir for the condition mcp:LABEL (passed to rf-mcp --skills-dir)")
+        p.add_argument("--rf-mcp", action="append", default=[], metavar="LABEL=DIR",
+                       help="rf-mcp checkout served for the conditions mcp@LABEL and mcp+sync@LABEL")
+        p.add_argument("--guard", action="store_true",
+                       help="put the pip/uv guard shims on the agent PATH for every condition (default: cli, client)")
         p.add_argument("--cli-skill", type=Path, default=os.environ.get("RF_EVAL_CLI_SKILL_DIR") or None,
                        help="upstream robotcode skill folder for the cli condition (RF_EVAL_CLI_SKILL_DIR)")
         p.add_argument("--reps", type=int, default=1)
@@ -64,14 +69,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     skills = dict(s.split("=", 1) for s in args.skills)
     try:
-        conditions = parse_conditions(args.conditions, skills)
+        conditions = parse_conditions(args.conditions, skills, dict(s.split("=", 1) for s in args.rf_mcp))
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
     out = args.out or Path(tempfile.gettempdir()) / "rf-mcp-agent-eval" / f"{spec.name}-{time.strftime('%Y%m%d-%H%M%S')}"
     out = out.resolve()
     harness = Harness(spec, out, dry_run=args.dry_run, cli_skill=args.cli_skill, max_turns=args.max_turns,
-                      timeout=args.timeout)
+                      timeout=args.timeout, guard=args.guard)
     jobs = make_jobs(spec, args.scenarios, args.models, conditions, args.reps)
     result = harness.execute(jobs, args.parallel)
     if args.dry_run:

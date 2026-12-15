@@ -26,11 +26,11 @@ KEY_RULES = {
         "Done means verified",
     ],
     "triage.md": ["Workflow B", "Workflow A", "Workflow E", "rerunfailed", "merge_inputs", "252"],
-    "debugging.md": ["by_longname", "--output NONE --log NONE --report NONE", ".vars --user", "start with a dot", "Write it into", "fallback_command"],
-    "repl-authoring.md": ["several lines", "stop at the first failure", "Run Keywords", ".kw", ".save", "Set Suite Variable", "must pass when run alone"],
-    "results.md": ["Never read, grep or parse", "output_path", "search=", "extract_dir", "Counts first"],
+    "debugging.md": ["by_longname", "--output NONE --log NONE --report NONE", ".vars --user", "start with a dot", "Write it into", "fallback_command", "--suite", "keeps its type", "a new session; breakpoints"],
+    "repl-authoring.md": ["several lines", "stop at the first failure", "Run Keywords", ".kw", ".save", "Set Suite Variable", "must pass when run alone", "come first", "python-path", "shows its value"],
+    "results.md": ["Never read, grep or parse", "output_path", "search=", "extract_dir", "Counts first", "whole lines", "no `compare` action"],
     "analyze.md": ["bitmask", "collect_unused", "robotcode: ignore", "KeywordNotFound"],
-    "config-profiles.md": ["rf-mcp doctor", "profile_show", "relative to the output directory", "RPA", "llms-full.txt"],
+    "config-profiles.md": ["rf-mcp doctor", "profile_show", "relative to the output directory", "RPA", "llms-full.txt", "isolated runners"],
     "large-projects.md": ["never grep", "action=\"tags\"", "contains no tests after model modifiers", "Filter at the source"],
 }
 
@@ -60,7 +60,7 @@ def test_key_rules_are_present(name: str) -> None:
 def test_every_upstream_practice_is_mapped() -> None:
     text = (RF_ROBOTCODE / "references" / "practices.md").read_text(encoding="utf-8")
     rows = dict(re.findall(r"^\| (P\d+) \| [^|]+ \| (.+) \|$", text, re.MULTILINE))
-    assert sorted(rows, key=lambda p: int(p[1:])) == [f"P{i}" for i in range(1, 47)]
+    assert sorted(rows, key=lambda p: int(p[1:])) == [f"P{i}" for i in range(1, 54)]
     for practice, where in rows.items():
         files = re.findall(r"[\w-]+\.md", where)
         assert files or "not applicable" in where or "superseded" in where, practice

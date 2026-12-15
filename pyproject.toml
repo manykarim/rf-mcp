@@ -12,7 +12,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastmcp>=4.2,<5",
-    "robotcode[all]>=2.9.0.dev230",
+    "robotcode[all]>=2.9.0",
     "pydantic>=2.0.0",
     "tomlkit>=0.12.0",
     "packaging>=23.0",
@@ -89,6 +89,9 @@ warn_unused_ignores = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "integration: needs the integration environment from scripts/setup_test_envs.py; CI runs them with -m integration --fail-on-skip",
+]
 
 [tool.coverage.run]
 branch = true

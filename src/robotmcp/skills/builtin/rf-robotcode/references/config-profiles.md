@@ -2,7 +2,7 @@
 
 ## Environment
 
-- rf-mcp runs `robotcode` (never bare `robot`, `rebot` or `libdoc`) from the project's Python environment, so project libraries resolve. `rf-mcp init` writes an MCP config that starts the server from that environment; `uvx` / `pipx run` cannot see the project's libraries.
+- rf-mcp runs `robotcode` (never bare `robot`, `rebot` or `libdoc`) from the project's Python environment, so project libraries resolve. `rf-mcp init` writes an MCP config that starts the server from that environment; isolated runners such as `uvx` / `pipx run` cannot see the libraries and other packages installed in the project. When the project's environment has no robotcode 2.9.0 or newer, rf-mcp adds its own on top of the project interpreter through uv.
 - Assume robotcode is installed and just call the tools. If a tool reports that `robotcode` was not found, or `No such command 'session'`, run `rf-mcp doctor`: it lists the missing subcommands and the install command.
 - Before installing anything, ask the user once about scope (dev dependency, e.g. `uv add --dev`, or venv only, e.g. `uv pip install`) and extras. The minimum is `robotcode[runner,analyze,repl]`; `repl` provides repl, session, doc and robot-debug. Never pick silently.
 - For CLI details you are unsure of, read https://robotcode.io/llms-full.txt instead of guessing.

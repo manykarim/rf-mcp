@@ -2,29 +2,17 @@
 
 from __future__ import annotations
 
-import ipaddress
 import sys
 from typing import Sequence
 
 from robotmcp.auth import TokensFileError
-from robotmcp.config import ServerConfig
+from robotmcp.config import ServerConfig, is_loopback
 from robotmcp.onboarding.cli import run_onboarding_cli
 from robotmcp.server import create_server
 from robotmcp.skills.official import start_background_refresh
 from robotmcp.telemetry import configure_otel
 
 ONBOARDING_SUBCOMMANDS = {"doctor", "init", "sync-skills", "update-skills"}
-
-
-def is_loopback(host: str) -> bool:
-    """Whether a bind address only accepts local connections (127.0.0.0/8, ::1, localhost)."""
-    name = host.strip().strip("[]").lower()
-    if name == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(name).is_loopback
-    except ValueError:
-        return False
 
 
 def startup_refusal(config: ServerConfig) -> str | None:

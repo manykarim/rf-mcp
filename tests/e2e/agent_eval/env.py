@@ -46,11 +46,20 @@ def project_python(suite: str) -> str | None:
 
 
 def resolve_model(name: str) -> str:
-    """Map a short model name (haiku, sonnet, cx-..., or-...) to its id; pass other ids through."""
+    """Map a short model name (haiku, sonnet, cx-..., or-..., agy-...) to its id; pass other ids through."""
     cx = codex_model(name)
     if cx:
         return cx.model
-    return openrouter_model(name) or MODELS.get(name, name)
+    return agy_model(name) or openrouter_model(name) or MODELS.get(name, name)
+
+
+def agy_model(name: str) -> str | None:
+    """Model of a run through the agy CLI, named `agy-<model>` (`agy-gemini-4-hydrogen-low`); None for other names."""
+    return name[4:] if name.startswith("agy-") else None
+
+
+def agy_executable() -> str:
+    return os.environ.get("RF_EVAL_AGY") or shutil.which("agy") or "agy"
 
 
 def openrouter_slug(name: str) -> str:
@@ -323,21 +332,46 @@ class ProjectEnv:
         """True when rf-mcp is importable in the project env (then the server runs there, next to its libraries)."""
         return bool(self.python) and has_modules(self.interpreter, "robotmcp")
 
+    def rf_mcp_command(self, *args: str, checkout: Path | None = None) -> tuple[list[str], dict[str, str]]:
+        """(command, extra env) that runs `rf-mcp <args>`: from the project env, else `uv run --directory <repo>`.
+
+        `checkout` runs another rf-mcp source tree (condition `mcp@<label>`). With rf-mcp in the project env, that
+        tree's `src` goes first on PYTHONPATH, so only rf-mcp's code differs and robotcode still runs in the
+        project env; without it, `uv run --directory <checkout> rf-mcp`.
+        """
+        if self.serves_rf_mcp():
+            extra = {"PYTHONPATH": str(checkout / "src")} if checkout else {}
+            return [self.interpreter, "-m", "robotmcp", *args], extra
+        return [uv_executable(), "run", "--directory", str(checkout or REPO), "rf-mcp", *args], {}
+
+    def sync_skills(self, root: Path, agent: str, skills_dir: Path | None = None, checkout: Path | None = None) -> None:
+        """`rf-mcp sync-skills` into the seeded project, with the skills of `checkout` (default: this repo)."""
+        if checkout is None:
+            from robotmcp.onboarding.cli import sync_skills_to_directory
+
+            sync_skills_to_directory(root=root, agent=agent, skills_dirs=[skills_dir] if skills_dir else [])
+            return
+        args = ["sync-skills", "--agent", agent, "--root", str(root), *(["--skills-dir", str(skills_dir)] if skills_dir else [])]
+        cmd, extra = self.rf_mcp_command(*args, checkout=checkout)
+        p = subprocess.run(cmd, cwd=root, env=self.env(**extra), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=300, check=False)
+        if p.returncode != 0:
+            raise RuntimeError(f"sync-skills from {checkout} failed ({p.returncode}): {(p.stdout + p.stderr)[-800:]}")
+
     def mcp_server(self, root: Path, skills_dir: Path | None = None, env: dict[str, str] | None = None,
-                   mode: str = "server") -> dict:
+                   mode: str = "server", checkout: Path | None = None) -> dict:
         """stdio MCP server entry: rf-mcp from the project env, else `uv run --directory <repo> rf-mcp`.
 
         `mode="client"` starts it as a central server would run: it only returns commands for the agent's shell.
+        `checkout` serves another rf-mcp source tree (see `rf_mcp_command`).
         """
         flags = ["--mode", mode, "--root", str(root)]
         if skills_dir:
             flags += ["--skills-dir", str(skills_dir)]
-        if self.serves_rf_mcp():
-            server = {"command": self.interpreter, "args": ["-m", "robotmcp", *flags]}
-        else:
-            server = {"command": uv_executable(), "args": ["run", "--directory", str(REPO), "rf-mcp", *flags]}
+        cmd, extra = self.rf_mcp_command(*flags, checkout=checkout)
+        server = {"command": cmd[0], "args": cmd[1:]}
         server_env = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "ROBOTCODE_FORCE_AI_AGENT": "1",
-                      "PYTHONWARNINGS": "ignore"}
+                      "PYTHONWARNINGS": "ignore", **extra}
         if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
             server_env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
         server_env.update(self.extra_env)
