@@ -134,7 +134,7 @@ but no rf-mcp. A minimal image:
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install --no-cache-dir "robotcode[all]>=2.9.0.dev230" robotframework-requests
+RUN pip install --no-cache-dir "robotcode[all]>=2.9.0" robotframework-requests
 WORKDIR /work
 ```
 

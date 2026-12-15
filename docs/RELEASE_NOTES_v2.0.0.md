@@ -1,7 +1,7 @@
 # rf-mcp 2.0.0
 
 rf-mcp 2.0.0 is a rewrite. The server no longer runs Robot Framework in its own process with a tool per step;
-it drives the [RobotCode](https://robotcode.io/) CLI (`robotcode >= 2.9.0.dev230`) and its `session` command, and
+it drives the [RobotCode](https://robotcode.io/) CLI (`robotcode >= 2.9.0`) and its `session` command, and
 publishes nine tools plus skills served over MCP. Projects keep their tests and `robot.toml` as they are.
 
 Documentation for 0.36 and earlier is at the [`v0.36.0` tag](https://github.com/manykarim/rf-mcp/tree/v0.36.0/docs).
@@ -27,6 +27,8 @@ Documentation for 0.36 and earlier is at the [`v0.36.0` tag](https://github.com/
 - **Onboarding**: `rf-mcp doctor`, `rf-mcp init --agent <agent>` and `rf-mcp sync-skills`.
 - **Docker**: both images serve MCP at `http://<host>:8000/mcp` with the project mounted at `/workspace`; see
   [DOCKER.md](DOCKER.md).
+- **robotcode**: 2.9.0 or newer. A project environment with a 2.9.0 pre-release counts as older: rf-mcp adds its
+  own robotcode on top through uv, and `rf-mcp doctor` says to update the project's robotcode.
 - **Python**: 3.11 to 3.12 are tested.
 
 ## Breaking (HTTP only)

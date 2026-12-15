@@ -6,7 +6,8 @@ Use `rf_repl` when no existing test is involved: trying a library, mapping a pag
 
 - REPL input is test-body input, not a `.robot` file: no `*** Settings ***` headers, no indentation for plain steps.
 - Imports are keyword calls: `Import Library    Browser`, `Import Resource    resources/common.resource`, `Import Variables    vars.py`.
-- Cells are separated by at least two spaces (four is the convention). `${_}` holds the last return value.
+- Import a resource the way the project's files do. If they do not settle it, import it by name with its folder on `python-path` rather than by a relative path.
+- Cells are separated by at least two spaces (four is the convention). `${_}` holds the last return value, and a line with only a variable (`${x}`) shows its value.
 - One `send` may hold several lines: they run in order and stop at the first failure (pinned by a contract test). Send what you already know works as one batch; send uncertain steps alone.
 - A `FOR` / `IF` / `TRY` / `WHILE` / `GROUP` block goes into one send including its `END`.
 - `Run Keywords` cannot assign variables (`${r}=` inside it fails) - send the lines instead.
@@ -46,6 +47,8 @@ Output over 1,500 characters is saved to a file in the project's output folder (
 - Stopping the session deletes its files.
 
 ## Authoring loop
+
+Rules for writing tests that the project or the user already defined (a style guide, an agent instructions file, the existing suites) come first; the steps below fill what they leave open.
 
 1. Reuse before writing: `rf_doc(action="keywords", library="resources/common.resource")`, `rf_discover(action="tests", search="...")`, `rf_discover(action="tags")`; match the project's conventions (`rf_discover(action="profile_show")`).
 2. Prototype the steps in one `rf_repl` session; look keywords up instead of guessing.

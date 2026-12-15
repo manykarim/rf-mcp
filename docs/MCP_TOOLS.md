@@ -135,7 +135,7 @@ Annotations: none.
 | `sort` | string |  | action='show'\|'stats': sort field, e.g. 'elapsed', 'name', 'failed'. |
 | `by` | list of string |  | action='stats': group by 'tag', 'suite' and/or 'status'. |
 | `top` | integer |  | action='show'\|'stats': at most N entries. |
-| `message_chars` | integer |  | action='show'\|'diff': cut messages to N characters. |
+| `message_chars` | integer |  | action='summary'\|'show'\|'diff': cut messages to the whole lines within N characters (0 = all). |
 | `extract_dir` | string |  | action='log': copy screenshots and other artefacts into this folder. |
 | `output_path` | string |  | Result file relative to root (default: the last run's); for 'diff' the newer file; for 'merge' the file to write. |
 | `baseline` | string |  | action='diff': the older result file to compare against. |

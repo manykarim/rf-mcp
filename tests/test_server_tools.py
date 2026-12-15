@@ -613,7 +613,7 @@ async def test_client_mode_instructions_name_the_environment_report_and_stop(tmp
         discover = (await client.call_tool("rf_discover", {"action": "tests"})).data["instruction"]
     for text in (run, repl_start, repl_send, debug_start["instruction"], debug_send, discover):
         assert ".venv/bin/robotcode" in text and r".venv\Scripts\robotcode.exe" in text and "uv run robotcode" in text
-        assert "Never install or upgrade packages" in text and "pip install" in text and "2.9.0.dev230" in text
+        assert "Never install or upgrade packages" in text and "pip install" in text and "older than 2.9.0" in text and "dev230" not in text
     assert "rf_report" in run and "operation='run'" in run
     assert "operation='repl'" in repl_send and "operation='debug'" in debug_send
     assert "rf_repl action='stop'" in repl_start

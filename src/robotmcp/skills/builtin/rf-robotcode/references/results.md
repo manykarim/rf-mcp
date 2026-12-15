@@ -15,6 +15,14 @@ Never read, grep or parse `output.xml` / `output.json` directly. `rf_results` re
 
 Shared filters: `include_tags` / `exclude_tags`, `by_longname`, `by_test_metadata`, `search` / `search_regex`.
 
+## Messages
+
+`summary`, `show` and `diff` cut each failure message to the whole lines that fit into `message_chars` (default 120). Raise it (`message_chars=1000`) or pass `0` for the full message when the cut part matters; `action="log"` shows the whole keyword log.
+
+## Several runs
+
+`rf_results` has no `compare` action yet. For a series of runs ("is it flaky?", "since when does it fail?"), compare two runs at a time with `action="diff"` and `baseline`, or report from `summary` of each run.
+
 ## Another result file
 
 Pass it only as `output_path` (sent as `-o <file>` after the subcommand), relative to the project root: `rf_results(action="show", output_path="results/full.xml")`. A result file in any other parameter is rejected. `rf_run(output="full.xml")` writes relative to the output directory, so the file is read back as `results/full.xml` when `output-dir = "results"`.

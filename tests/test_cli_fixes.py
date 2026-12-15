@@ -101,12 +101,12 @@ def test_a_layered_prefix_reaches_run_process(tmp_path: Path, monkeypatch: pytes
         return real_run([sys.executable, "-c", "print('{}')"], **kwargs)
 
     monkeypatch.setattr(cr, "run_process", fake_run)
-    resolver = _isolated(tmp_path, uv="uv", pin="2.9.0.dev230", version_probe=lambda _p: None,
-                         command_probe=lambda _prefix: (True, "robotcode, version 2.9.0-dev.230"))
+    resolver = _isolated(tmp_path, uv="uv", pin="2.9.0", version_probe=lambda _p: None,
+                         command_probe=lambda _prefix: (True, "robotcode, version 2.9.0"))
     runner = CliRunner(ServerConfig(execution_mode="server", workspace_root=project), environments=resolver)
     runner.execute(runner.build_discover_args("tests"))
     assert seen[0][:9] == ["uv", "run", "--quiet", "--no-project", "--python",
-                           str(project / ".venv" / "Scripts" / "python.exe"), "--with", "robotcode[all]==2.9.0.dev230",
+                           str(project / ".venv" / "Scripts" / "python.exe"), "--with", "robotcode[all]==2.9.0",
                            "robotcode"]
     assert seen[0][9:11] == ["-r", str(project.resolve())]
 
@@ -316,6 +316,9 @@ def test_results_options_are_passed(tmp_path: Path) -> None:
     stats = runner.build_results_args("stats", by=["tag", "suite"])
     assert stats[-4:] == ["--by", "tag", "--by", "suite"]
     assert runner.build_results_args("show", message_chars=80)[-2:] == ["--message-chars", "80"]
+    summary = runner.build_results_args("summary", message_chars=400)
+    assert summary[summary.index("summary") + 1 :] == ["--message-chars", "400"]
+    assert "--message-chars" not in runner.build_results_args("stats", message_chars=400)
     assert runner.build_results_args("summary", output_path="results/output.xml")[-2:] == [
         "-o",
         "results/output.xml",
@@ -426,3 +429,19 @@ def test_run_output_collect_unused_and_selection_guard(tmp_path: Path) -> None:
     outside = tmp_path / "scratch.robot"
     outside.write_text("*** Test Cases ***\nT\n    Log    x\n", encoding="utf-8")
     assert runner.selection_warning(root=None, paths=["scratch.robot"], by_longname=None) is None
+
+
+def test_selection_guard_covers_markdown_suites(tmp_path: Path) -> None:
+    # Robot Framework reads `.robot.md` suites since 7.5.1; older versions skip them, so only the hint is generic
+    from robot.version import VERSION
+
+    runner = _runner(tmp_path)
+    (tmp_path / "robot.toml").write_text('paths = ["tests"]\n', encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "login.robot.md").write_text(
+        "# Login\n\n```robotframework\n*** Test Cases ***\nValid Login\n    Log    ok\n```\n", encoding="utf-8"
+    )
+    warning = runner.selection_warning(root=None, paths=["tests/login.robot.md"], by_longname=None)
+    assert warning and "'tests/login.robot.md'" in warning and "by_longname" in warning
+    if tuple(int(p) for p in VERSION.split(".")[:3]) >= (7, 5, 1):
+        assert "Tests.Login.Valid Login" in warning

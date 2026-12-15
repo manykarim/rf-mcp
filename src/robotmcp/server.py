@@ -444,7 +444,7 @@ def create_server(config: ServerConfig | None = None) -> FastMCP:
         sort: Annotated[str | None, Field(description="action='show'|'stats': sort field, e.g. 'elapsed', 'name', 'failed'.")] = None,
         by: Annotated[StrList | None, Field(description="action='stats': group by 'tag', 'suite' and/or 'status'.")] = None,
         top: Annotated[int | None, Field(description="action='show'|'stats': at most N entries.")] = None,
-        message_chars: Annotated[int | None, Field(description="action='show'|'diff': cut messages to N characters.")] = None,
+        message_chars: Annotated[int | None, Field(description="action='summary'|'show'|'diff': cut messages to the whole lines within N characters (0 = all).")] = None,
         extract_dir: Annotated[str | None, Field(description="action='log': copy screenshots and other artefacts into this folder.")] = None,
         output_path: Annotated[str | None, Field(description="Result file relative to root (default: the last run's); for 'diff' the newer file; for 'merge' the file to write.")] = None,
         baseline: Annotated[str | None, Field(description="action='diff': the older result file to compare against.")] = None,

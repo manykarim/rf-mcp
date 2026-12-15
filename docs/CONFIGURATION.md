@@ -97,7 +97,7 @@ native arguments differs.
 ### Central server
 
 One rf-mcp in client mode serves every developer's agent, and never runs Robot Framework itself. Each developer keeps
-`robotcode[all]` (2.9.0.dev230 or newer) in the project's own environment; nothing else is installed on their machine.
+`robotcode[all]` (2.9.0 or newer) in the project's own environment; nothing else is installed on their machine.
 
 - **Deployment:** `--mode client` with authentication, so each call carries the developer's identity: `--tokens-file`
   for personal tokens or the JWT options for single sign-on (see [Security of HTTP servers](#security-of-http-servers)).
@@ -266,10 +266,10 @@ rf-mcp picks that environment in this order:
 What runs in the chosen environment:
 
 - **rf-mcp's own environment** (rf-mcp is installed in the project): its robotcode runs directly.
-- **An environment with robotcode `2.9.0.dev230` or newer:** that robotcode runs directly.
+- **An environment with robotcode `2.9.0` or newer:** that robotcode runs directly. A 2.9.0 pre-release counts as older.
 - **An environment without robotcode, or with an older one:** rf-mcp adds its own robotcode version on top with
   `uv run --no-project --python <interpreter> --with "robotcode[all]==<version>"`, plus one `--with` per robotcode
-  sub-package at the same version, so every pre-release is named and works on older uv too. This needs
+  sub-package at the same version, so the layer matches rf-mcp's own robotcode exactly. This needs
   [uv](https://docs.astral.sh/uv/). The project environment is not changed: uv keeps robotcode in its cache. The
   first call per robotcode version takes about ten seconds while uv downloads it; later calls add about 0.1 s.
 

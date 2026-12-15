@@ -1,6 +1,6 @@
-# Upstream robotcode practices P1-P46 in rf-mcp terms
+# Upstream robotcode practices P1-P53 in rf-mcp terms
 
-Source: `robotframework-agent-plugins@next`, `plugins/robotcode/skills/robotcode` (SKILL.md and references). Each practice names where it is covered here, or why it does not apply to the `rf_*` tools.
+Source: `robotframework-agent-plugins`, `plugins/robotcode/skills/robotcode` (SKILL.md and references) at plugin 2.9.0, commit a6198b2. P47-P53 are new since commit 3a16265. Each practice names where it is covered here, or why it does not apply to the `rf_*` tools.
 
 | # | Practice | Where |
 |---|---|---|
@@ -32,7 +32,7 @@ Source: `robotframework-agent-plugins@next`, `plugins/robotcode/skills/robotcode
 | P26 | prompt fixes are ephemeral; write them back | debugging.md |
 | P27 | sessions when the shell cannot write to a process | not applicable as written: `rf_repl` / `rf_debug` manage `robotcode session` and quote inputs; client mode returns ready-quoted commands |
 | P28 | one whole input per send | superseded: a send may hold several lines that run in order and stop at the first failure (contract test `test_contract_multi_line_send_runs_in_order_and_stops_at_first_failure`); blocks still go into one send - repl-authoring.md |
-| P29 | send exit codes, status/result/interrupt | debugging.md (Sessions); `status`, `run_exit_code` fields; edited code loads after `stop` and a new `start` |
+| P29 | send exit codes, status/result/interrupt | debugging.md (Sessions); `status`, `run_exit_code` fields; edited code loads after `stop` and a new `start`; a new run is a new session, and the next run's breakpoints go to its `start` |
 | P30 | reuse sessions, idle timeout, stop or announce | SKILL.md rule 6, debugging.md (Sessions) |
 | P31 | per-command sandbox: no escapes, no unseen claims | debugging.md (Sessions, client mode) |
 | P32 | REPL input is not a .robot file; imports are keywords; `${_}` | repl-authoring.md (Input rules) |
@@ -50,3 +50,10 @@ Source: `robotframework-agent-plugins@next`, `plugins/robotcode/skills/robotcode
 | P44 | Workflow E: pin, triage, rerun, merge | triage.md |
 | P45 | authoring: reuse, prototype, write, analyze, run new tests | repl-authoring.md (Authoring loop) |
 | P46 | large projects: filter at the source, aggregate | large-projects.md; `--format json | jq` is not applicable (responses are already projected and size-limited) |
+| P47 | `results compare` for a series of runs (flaky, failing since, per platform, slower) | not applicable yet: rf-mcp has no `compare` action; compare two runs at a time with `rf_results action="diff"` - results.md (Several runs) |
+| P48 | `results diff --exit-code` bitmask as a regression gate | not applicable: a CI gate runs robotcode directly; `rf_results action="diff"` returns the categories |
+| P49 | isolated runners (`uvx`, `pipx run`) do not see the project's packages | config-profiles.md (Environment) |
+| P50 | rules for writing tests defined elsewhere come before the skill's style advice | repl-authoring.md (Authoring loop) |
+| P51 | import a resource the way the project's files do; otherwise by name with its folder on `python-path` | repl-authoring.md (Input rules) |
+| P52 | messages cut to the whole lines within `--message-chars` (default 120, 0 = all) | results.md (Messages) |
+| P53 | `.set` with `--test` / `--suite` / `--global`; a single variable as value keeps its type | debugging.md (At the stop) |

@@ -8,7 +8,7 @@ from pathlib import Path
 from robotmcp.runner.environment import MIN_ROBOTCODE
 
 ROOT = Path(__file__).resolve().parents[1]
-FLOOR = re.compile(r"robotcode[^\n]{0,40}?(2\.9\.0\.dev\d+)")
+FLOOR = re.compile(r"robotcode[^\n]{0,40}?\b(2\.\d+\.\d+(?:\.dev\d+)?)\b")
 # A line that must keep an older number (for example in a historical note) carries this marker.
 OPT_OUT = "<!-- version-floor: historical -->"
 

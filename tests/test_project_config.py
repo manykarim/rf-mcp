@@ -242,7 +242,7 @@ def test_the_package_floor_is_the_minimum_robotcode() -> None:
     assert INSTALL_HINT == f'uv add --dev "robotcode[all]>={MIN_ROBOTCODE}"'
 
 
-@pytest.mark.parametrize(("version", "meets"), [("2.9.0-dev.229", False), ("2.9.0-dev.230", True), ("2.9.1", True)])
+@pytest.mark.parametrize(("version", "meets"), [("2.9.0-dev.230", False), ("2.9.0", True), ("2.9.1", True)])
 def test_doctor_checks_the_minimum_robotcode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, meets: bool
 ) -> None:
@@ -259,7 +259,7 @@ def test_doctor_checks_the_minimum_robotcode(
     )
     status = doctor._check_robotcode_status(tmp_path, ["robotcode"])
     assert status["meets_min_version"] is meets
-    assert status["install_hint"] == (None if meets else 'uv add --dev "robotcode[all]>=2.9.0.dev230"')
+    assert status["install_hint"] == (None if meets else 'uv add --dev "robotcode[all]>=2.9.0"')
 
 
 def test_doctor_text_names_the_minimum_and_the_environment_notes(
@@ -269,14 +269,14 @@ def test_doctor_text_names_the_minimum_and_the_environment_notes(
 
     def old_robotcode(root: Path, rc_exec: list[str] | None = None) -> dict:
         return {
-            "installed": True, "version": "robotcode, version 2.9.0-dev.229", "meets_min_version": False,
-            "commands": {}, "session_commands": {}, "install_hint": 'uv add --dev "robotcode[all]>=2.9.0.dev230"',
+            "installed": True, "version": "robotcode, version 2.9.0-dev.230", "meets_min_version": False,
+            "commands": {}, "session_commands": {}, "install_hint": 'uv add --dev "robotcode[all]>=2.9.0"',
         }
 
     monkeypatch.setattr(doctor, "_check_robotcode_status", old_robotcode)
     doctor.run_doctor(root=tmp_path, as_json=False)
     out = capsys.readouterr().out
-    assert "Version        : robotcode, version 2.9.0-dev.229 (rf-mcp needs robotcode 2.9.0.dev230 or newer)" in out
+    assert "Version        : robotcode, version 2.9.0-dev.230 (rf-mcp needs robotcode 2.9.0 or newer)" in out
     assert "(NEEDS ATTENTION)" in out
 
     # a project .venv with robotcode below the minimum: rf-mcp layers its own, and the note says which one was there
@@ -287,10 +287,10 @@ def test_doctor_text_names_the_minimum_and_the_environment_notes(
     python = make_venv(project / ".venv")
     (project / "robot.toml").write_text("", encoding="utf-8")
     resolver = EnvironmentResolver(
-        own_prefix=Path("/nonexistent/rf-mcp-tool-env"), uv="uv", pin="2.9.0.dev230",
-        version_probe=lambda _p: "2.9.0.dev229", command_probe=lambda _prefix: (True, "robotcode, version 2.9.0-dev.230"),
+        own_prefix=Path("/nonexistent/rf-mcp-tool-env"), uv="uv", pin="2.9.0",
+        version_probe=lambda _p: "2.9.0.dev230", command_probe=lambda _prefix: (True, "robotcode, version 2.9.0"),
         environ={"PATH": str(tmp_path / "nothing")},
     )
     doctor.run_doctor(root=project, as_json=False, resolver=resolver)
     out = capsys.readouterr().out
-    assert f"  Note         : {python} has robotcode 2.9.0.dev229; rf-mcp adds robotcode 2.9.0.dev230 with uv." in out
+    assert f"  Note         : {python} has robotcode 2.9.0.dev230; rf-mcp adds robotcode 2.9.0 with uv." in out

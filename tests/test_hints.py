@@ -193,7 +193,8 @@ def test_robotcode_too_old_hint() -> None:
     for text in ("Error: No such command 'session'.", "Error: No such command 'repl'."):
         hints = engine.diagnose(HintContext(keyword="robotcode", error_text=text))
         assert hints and hints[0].id == "robotcode-too-old", text
-        assert MIN_ROBOTCODE in hints[0].message and "Do not install or upgrade it yourself" in hints[0].message
+        assert f"older than {MIN_ROBOTCODE} " in hints[0].message and f'>={MIN_ROBOTCODE}"' in hints[0].message
+        assert "Do not install or upgrade it yourself" in hints[0].message
 
 
 def test_robotcode_not_on_path_hint_matches_bash_and_forbids_installing() -> None:

@@ -558,17 +558,17 @@ BUILTIN_HINT_RULES: list[HintRule] = [
         ],
         relevance=85,
     ),
-    # 27. The project's robotcode predates `robotcode session` (rf-mcp needs MIN_ROBOTCODE, 2.9.0.dev230)
+    # 27. The project's robotcode predates `robotcode session` (rf-mcp needs MIN_ROBOTCODE, 2.9.0; test_hints checks it)
     HintRule(
         id="robotcode-too-old",
         title="The project's robotcode is too old for rf-mcp",
         error_pattern=r"No such command '(session|repl)'",
         message=(
-            "The robotcode in the project environment is older than 2.9.0.dev230 and has no `session` command. Do not "
+            "The robotcode in the project environment is older than 2.9.0 and has no `session` command. Do not "
             "install or upgrade it yourself: tell the user to update the project environment, for example with "
-            "`uv add --dev \"robotcode[all]>=2.9.0.dev230\"`, then run the command again."
+            "`uv add --dev \"robotcode[all]>=2.9.0\"`, then run the command again."
         ),
-        fix_examples=['uv add --dev "robotcode[all]>=2.9.0.dev230"', "robotcode --version"],
+        fix_examples=['uv add --dev "robotcode[all]>=2.9.0"', "robotcode --version"],
         relevance=98,
     ),
     # 28. rebot cannot read one of the merge inputs
