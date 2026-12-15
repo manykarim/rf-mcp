@@ -173,18 +173,41 @@ applies_to = ["runtime", "static"]  # default; "static" = rf_analyze diagnostics
 
 A file that does not parse, or a rule with an invalid regular expression, is skipped with a warning naming the file, line and rule id; the valid rules and all built-in rules stay active. `rf-mcp doctor` and the server instructions report the skipped entries.
 
-### 3. Verified cookbook snippets
+### 3. OpenTelemetry Export
+Install `rf-mcp[otel]` and pass `--otel-endpoint http://localhost:4318` (or set `OTEL_EXPORTER_OTLP_ENDPOINT`) to export traces and metrics over OTLP.
 
-Every snippet in the built-in `rf-locators` shadow DOM / iframe reference and in `rf-requests` is executed by `tests/test_cookbook.py` (suites in `tests/cookbook/`) against local fixtures: a widget page with open, nested and closed shadow roots and same-origin, nested, cross-origin and shadow-hosted iframes (`tests/fixtures/web/`), and a strict REST/SOAP/GraphQL "ledger" API (`tests/fixtures/ledger/`). The suites need libraries rf-mcp does not depend on and are skipped unless available:
+---
+
+## Running the full test suite
+
+`uv sync --group dev` and `uv run pytest` run the unit and end-to-end tests. Tests that need more than the dev environment are skipped, and each skip names what enables it.
+
+**Integration tests** (marker `integration`) need libraries rf-mcp does not depend on:
+- every snippet of the built-in `rf-locators` shadow DOM / iframe reference and of `rf-requests` runs in `tests/test_cookbook.py` (suites in `tests/cookbook/`), against a widget page with open, nested and closed shadow roots and same-origin, nested, cross-origin and shadow-hosted iframes (`tests/fixtures/web/`), and against a strict REST/SOAP/GraphQL "ledger" API (`tests/fixtures/ledger/`);
+- two REPL tests drive a real Browser and SeleniumLibrary environment (`tests/test_output_files.py`, `tests/test_import_on_miss.py`).
+
+One script creates their environment in `.test-envs/` (git-ignored) and prints the variables to set, for bash and PowerShell. It needs Node.js for `rfbrowser init`:
 
 ```bash
-RF_MCP_COOKBOOK_PYTHON=/path/to/venv-with-requests-browser-selenium/python \
-RF_MCP_FIXTURE_PYTHON=/path/to/venv-with-fastapi-uvicorn-strawberry/python \
-uv run pytest tests/test_cookbook.py
+uv run python scripts/setup_test_envs.py          # add --with-deps on Linux for Chromium's system packages
+# set the printed variables, then:
+uv run pytest -m integration --fail-on-skip -rs
 ```
 
-### 4. OpenTelemetry Export
-Install `rf-mcp[otel]` and pass `--otel-endpoint http://localhost:4318` (or set `OTEL_EXPORTER_OTLP_ENDPOINT`) to export traces and metrics over OTLP.
+`--fail-on-skip` fails the run when any test is skipped and lists each with its reason. CI's `integration` job runs the tests this way.
+
+| Variable | Enables |
+| --- | --- |
+| `RF_MCP_COOKBOOK_PYTHON` | Cookbook suites: a Python with robotframework, robotframework-requests, robotframework-browser (after `rfbrowser init`) and robotframework-seleniumlibrary (with Chrome). Default: the interpreter running pytest. |
+| `RF_MCP_FIXTURE_PYTHON` | The ledger API fixture: a Python with fastapi, uvicorn, python-multipart and strawberry-graphql. Default: the interpreter running pytest. |
+| `RF_MCP_WEB_PYTHON` | The Browser REPL tests: a Python with Browser and SeleniumLibrary and robotcode 2.9.0 or newer. Default: `RF_MCP_COOKBOOK_PYTHON`. |
+| `PLAYWRIGHT_BROWSERS_PATH` | Where `rfbrowser init` put the Playwright browsers, when not inside the Browser package. Without it, Browser tests skip with `Executable doesn't exist`. |
+| `RF_MCP_LIVE_FETCH=1` | `tests/test_official_package.py -k live`: `rf-mcp update-skills` downloads `stable` and `main` from GitHub. Set `GITHUB_TOKEN` against rate limits. CI runs it weekly. |
+
+Platform skips remain:
+- the cmd.exe, cp1252 and drive-letter checks run only on Windows;
+- the container round trip needs Docker with Linux containers (Ubuntu CI or WSL; not macOS or Windows runners);
+- the symlink check on Windows needs Developer Mode or an administrator shell.
 
 ---
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -14,6 +13,7 @@ from robotmcp.runner import session_runner as sr
 from robotmcp.runner.keyword_index import STANDARD_LIBRARIES, KeywordIndex, candidate_libraries, normalize, run_libdoc
 from robotmcp.runner.process import ProcessOutcome
 from robotmcp.runner.session_runner import SessionRunner
+from tests.web_env import require_web_python
 
 DOCS = {"Browser": ["New Browser", "New Page", "Go To", "Get Text"], "SeleniumLibrary": ["Open Browser", "Go To", "Get Text"],
         "String": ["Get Line Count"]}
@@ -147,14 +147,12 @@ def test_client_mode_does_not_import(tmp_path: Path) -> None:
 
 # ------------------------------------------------------------------------------------- real libdoc
 
-PARITY_PYTHON = os.environ.get("RF_MCP_WEB_PYTHON")
-
-
-@pytest.mark.skipif(not PARITY_PYTHON, reason="set RF_MCP_WEB_PYTHON to a Python with Browser and SeleniumLibrary")
+@pytest.mark.integration
 def test_libdoc_index_on_a_web_environment(tmp_path: Path) -> None:
+    python = require_web_python("Browser", "SeleniumLibrary")
     index = KeywordIndex()
     libs = ["Browser", "SeleniumLibrary", *STANDARD_LIBRARIES]
-    kw = dict(interpreter=Path(PARITY_PYTHON or ""), libraries=libs, fingerprint=("web",), cwd=tmp_path)
+    kw = dict(interpreter=Path(python), libraries=libs, fingerprint=("web",), cwd=tmp_path)
     assert index.providers("New Browser", **kw) == ["Browser"]
     assert index.providers("Go To", **kw) == ["Browser", "SeleniumLibrary"]
     assert index.providers("Get Line Count", **kw) == ["String"]

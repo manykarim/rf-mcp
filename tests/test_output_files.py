@@ -28,6 +28,7 @@ from robotmcp.runner.output_files import (
 )
 from robotmcp.runner.session_runner import SessionRunner, _dot_save_path
 from robotmcp.server import create_server
+from tests.web_env import missing_browser, require_web_python, wait_http
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -355,45 +356,51 @@ def test_helper_that_cannot_write_leaves_the_value_and_warns(tmp_path: Path) -> 
 
 # ------------------------------------------------------------------------------------- Browser (RF_MCP_WEB_PYTHON)
 
-WEB_PYTHON = os.environ.get("RF_MCP_WEB_PYTHON")
 WIDGET_SITE = Path(__file__).resolve().parent / "fixtures" / "web" / "site"
 
 
-@pytest.mark.skipif(not WEB_PYTHON, reason="set RF_MCP_WEB_PYTHON to a Python with Browser")
+@pytest.mark.integration
 def test_browser_page_source_and_javascript_result_are_saved(tmp_path: Path) -> None:
     import socket
 
+    web_python = require_web_python("Browser")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     web = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory",
                             str(WIDGET_SITE)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    root = _project(tmp_path)
-    (root / ".robotframework").mkdir()
-    (root / ".robotframework" / "rf-mcp.toml").write_text(f'python = "{Path(WEB_PYTHON or "").as_posix()}"\n',
-                                                         encoding="utf-8")
-    runner = SessionRunner(ServerConfig(execution_mode="server", workspace_root=root))
-    start = runner.run_repl("start", root=str(root))
-    sid = start.session_id
-    assert start.status == "passed" and sid, start.output
     try:
-        opened = runner.run_repl("send", session_id=sid, root=str(root), timeout_seconds=120, statement=(
-            f"Import Library    Browser\nNew Browser    chromium    headless=True\n"
-            f"New Page    http://127.0.0.1:{port}/index.html\n"
-            "Evaluate JavaScript    ${None}    () => { document.body.insertAdjacentHTML('beforeend', "
-            "'<div class=\"item\">An item of the list</div>'.repeat(400)) }"))
-        assert opened.status == "passed", opened.output
-        source = runner.run_repl("send", session_id=sid, root=str(root), statement="Get Page Source")
-        rows = runner.run_repl("send", session_id=sid, root=str(root), statement=(
-            "${rows}=    Evaluate JavaScript    ${None}    () => Array.from({length: 300}, (_, i) => ({id: i, name: 'n' + i}))"))
-        assert source.status == "passed" and source.output_files, source.output
-        html = Path(source.output_files[0])
-        text = html.read_text(encoding="utf-8")
-        assert rows.status == "passed" and rows.output_files, rows.output
-        data = json.loads(Path(rows.output_files[0]).read_text(encoding="utf-8"))
+        wait_http(f"http://127.0.0.1:{port}/index.html")
+        root = _project(tmp_path)
+        (root / ".robotframework").mkdir()
+        (root / ".robotframework" / "rf-mcp.toml").write_text(f'python = "{Path(web_python).as_posix()}"\n',
+                                                             encoding="utf-8")
+        runner = SessionRunner(ServerConfig(execution_mode="server", workspace_root=root))
+        start = runner.run_repl("start", root=str(root))
+        sid = start.session_id
+        assert start.status == "passed" and sid, start.output
+        try:
+            opened = runner.run_repl("send", session_id=sid, root=str(root), timeout_seconds=120, statement=(
+                f"Import Library    Browser\nNew Browser    chromium    headless=True\n"
+                f"New Page    http://127.0.0.1:{port}/index.html\n"
+                "Evaluate JavaScript    ${None}    () => { document.body.insertAdjacentHTML('beforeend', "
+                "'<div class=\"item\">An item of the list</div>'.repeat(400)) }"))
+            if opened.status != "passed" and (reason := missing_browser("Browser", opened.output or "")):
+                pytest.skip(reason)
+            assert opened.status == "passed", opened.output
+            source = runner.run_repl("send", session_id=sid, root=str(root), statement="Get Page Source")
+            rows = runner.run_repl("send", session_id=sid, root=str(root), statement=(
+                "${rows}=    Evaluate JavaScript    ${None}    () => Array.from({length: 300}, (_, i) => ({id: i, name: 'n' + i}))"))
+            assert source.status == "passed" and source.output_files, source.output
+            html = Path(source.output_files[0])
+            text = html.read_text(encoding="utf-8")
+            assert rows.status == "passed" and rows.output_files, rows.output
+            data = json.loads(Path(rows.output_files[0]).read_text(encoding="utf-8"))
+        finally:
+            runner.run_repl("stop", session_id=sid, root=str(root))
     finally:
-        runner.run_repl("stop", session_id=sid, root=str(root))
         web.terminate()
+        web.wait(timeout=10)
     assert html.suffix == ".html" and text.count("An item of the list") == 400 and text.rstrip().endswith("</html>")
     assert len(source.output) < 1000
     assert Path(rows.output_files[0]).suffix == ".json" and len(data) == 300 and data[299] == {"id": 299, "name": "n299"}

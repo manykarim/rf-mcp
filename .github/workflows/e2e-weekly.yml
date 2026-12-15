@@ -9,6 +9,10 @@
 #   Agent misses do not fail the job; the report is the signal. The job fails only if the harness breaks.
 # - pull_request touching the harness: a dry run that seeds every project and prints the agent commands,
 #   without starting an agent or using a key.
+#
+# Job live-skills (schedule / workflow_dispatch only, no OpenRouter key): rf-mcp's live fetch of the official
+# skills from GitHub (`update-skills --ref stable|main`), with the workflow's GITHUB_TOKEN. It goes red when the
+# upstream repository breaks the fetch, without blocking pull requests (change: run-skipped-tests).
 name: Agent Eval (weekly)
 
 on:
@@ -35,6 +39,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  live-skills:
+    name: Live skills fetch (GitHub)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: 'latest'
+
+      - name: Install rf-mcp (dev)
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12 --group dev
+
+      - name: Fetch stable and main, then serve them
+        env:
+          RF_MCP_LIVE_FETCH: '1'
+          # robotframework-plugins sends it to api.github.com (60 requests per hour without it)
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: uv run --no-sync pytest tests/test_official_package.py -k live --fail-on-skip -rs
+
   baseline:
     name: Agent eval baseline (${{ github.event_name == 'pull_request' && 'dry run' || 'OpenRouter' }})
     runs-on: ubuntu-latest

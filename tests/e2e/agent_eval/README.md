@@ -111,7 +111,7 @@ The fixtures are started once per suite run on free ports (`fixtures`: web pages
 | variable | meaning |
 | --- | --- |
 | `RF_EVAL_BASELINE_PYTHON`, `RF_EVAL_DEMOSHOP_PYTHON`, `RF_EVAL_FIXTURES_PYTHON`, `RF_EVAL_API_PYTHON` | Python of the environment the project runs in (robotcode + libraries). If rf-mcp is installed there (`uv pip install -e <repo>`), the MCP server runs from it as `python -m robotmcp` and sees the same libraries; otherwise the config uses `uv run --directory <repo> rf-mcp`. Grader runs use `robotcode` next to that Python. |
-| `RF_MCP_COOKBOOK_PYTHON` | fallback for `fixtures` and `api` (as in tests/test_cookbook.py) |
+| `RF_MCP_COOKBOOK_PYTHON` | fallback for `fixtures` and `api` (as in tests/test_cookbook.py; see [Running the full test suite](../../../README.md#running-the-full-test-suite)) |
 | `RF_EVAL_PYTHON` | fallback for all suites (default: the harness interpreter) |
 | `RF_MCP_FIXTURE_PYTHON` | Python with fastapi, uvicorn, python-multipart, strawberry-graphql for the ledger fixture |
 | `RF_EVAL_CLI_SKILL_DIR` | upstream robotcode skill folder (`SKILL.md` + `references/`) for the `cli` condition |

@@ -13,9 +13,11 @@ import pytest
 from fastmcp.client import Client
 
 from robotmcp.config import ServerConfig
+from robotmcp.hints.builtin_rules import BUILTIN_HINT_RULES
 from robotmcp.server import create_server
 from robotmcp.skills.catalog import catalog_entries, match
 from robotmcp.skills.official import load_official_skills
+from robotmcp.skills.pointers import resolve_skill_uri
 from robotmcp.skills.provider import resolve_skill_roots, served_skills
 
 _LEGACY = {"mode": "legacy"} if "mode" in inspect.signature(Client.__init__).parameters else {}
@@ -46,9 +48,13 @@ async def test_the_installed_package_is_served_and_matched(real_bundle, tmp_path
     (tmp_path / "robot.toml").write_text("", encoding="utf-8")
     cfg = ServerConfig(execution_mode="server", workspace_root=tmp_path)
     served = served_skills(resolve_skill_roots(cfg))
-    inventory = {"robotframework-browser": "20.6.0", "robotframework-requests": "0.9.7"}
+    inventory = {"robotframework-browser": "20.6.0", "robotframework-requests": "0.9.7",
+                 "robotframework-seleniumlibrary": "6.9.0", "robotframework-appiumlibrary": "3.1",
+                 "robotframework-platynui": "0.1"}
     assert [(m.library, m.skill, m.supported) for m in match(inventory, catalog_entries(cfg), served)] == [
-        ("RequestsLibrary", "rf-requests", True), ("Browser", "rf-browser", True),
+        ("RequestsLibrary", "rf-requests", True), ("PlatynUI", "rf-platynui", False),  # below >=0.12.0.dev0
+        ("AppiumLibrary", "rf-appium", True), ("Browser", "rf-browser", True),
+        ("SeleniumLibrary", "rf-selenium", True),
     ]
 
     server = create_server(cfg)
@@ -81,14 +87,14 @@ async def test_the_installed_rf_bdd_is_routed(real_bundle, tmp_path: Path) -> No
         assert (await client.read_resource(f"skill://rf-bdd/{ref}"))[0].text
 
 
-def test_every_builtin_hint_link_resolves(real_bundle) -> None:
-    from robotmcp.hints.builtin_rules import BUILTIN_HINT_RULES
-    from robotmcp.skills.pointers import resolve_skill_uri
+_LINKED = [(rule.id, uri) for rule in BUILTIN_HINT_RULES for uri in rule.skills]
 
+
+@pytest.mark.parametrize(("rule_id", "uri"), _LINKED, ids=[f"{r}:{u}" for r, u in _LINKED])
+def test_every_builtin_hint_link_resolves(real_bundle, rule_id: str, uri: str) -> None:
+    """robotcode-error-hinting: against the official skills installed from the lock file and the built-in skills."""
     served = served_skills(resolve_skill_roots(ServerConfig()))
-    for rule in BUILTIN_HINT_RULES:
-        for uri in rule.skills:
-            assert resolve_skill_uri(uri, served), f"{rule.id}: {uri}"
+    assert resolve_skill_uri(uri, served), f"{rule_id}: {uri}"
 
 
 @pytest.mark.skipif(os.environ.get("RF_MCP_LIVE_FETCH") != "1", reason="set RF_MCP_LIVE_FETCH=1 to fetch from GitHub")

@@ -10,7 +10,8 @@ interpreters are configurable:
 - `RF_MCP_FIXTURE_PYTHON`: Python with fastapi, uvicorn, python-multipart and strawberry-graphql
   for the ledger API fixture. Default: the interpreter running pytest.
 
-A suite whose libraries or fixture dependencies are missing is skipped, not failed.
+A suite whose libraries or fixture dependencies are missing is skipped, not failed. The tests are
+marked `integration`: CI runs them with `-m integration --fail-on-skip`, where a skip fails the job.
 """
 
 from __future__ import annotations
@@ -19,13 +20,16 @@ import os
 import socket
 import subprocess
 import sys
-import time
-import urllib.request
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
 import pytest
+
+from tests.web_env import has_modules, missing_browser, wait_http
+
+pytestmark = pytest.mark.integration
 
 HERE = Path(__file__).resolve().parent
 COOKBOOK = HERE / "cookbook"
@@ -35,46 +39,36 @@ ROBOT_PY = os.environ.get("RF_MCP_COOKBOOK_PYTHON", sys.executable)
 FIXTURE_PY = os.environ.get("RF_MCP_FIXTURE_PYTHON", sys.executable)
 
 
-def _has_modules(python: str, *modules: str) -> bool:
-    code = "import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]"
-    return subprocess.run([python, "-c", code, *modules], capture_output=True, check=False).returncode == 0
-
-
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
-def _wait_http(url: str, timeout: float = 30) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=2):
-                return
-        except OSError:
-            time.sleep(0.3)
-    raise RuntimeError(f"{url} did not come up")
-
-
 @contextmanager
 def _ledger() -> Iterator[str]:
-    if not _has_modules(FIXTURE_PY, "fastapi", "uvicorn", "multipart", "strawberry"):
+    if not has_modules(FIXTURE_PY, "fastapi", "uvicorn", "multipart", "strawberry"):
         pytest.skip("ledger fixture needs fastapi, uvicorn, python-multipart, strawberry-graphql (RF_MCP_FIXTURE_PYTHON)")
     port = _free_port()
-    proc = subprocess.Popen(
-        [FIXTURE_PY, str(FIXTURES / "ledger" / "ledger_ws.py"), str(port)],
-        cwd=FIXTURES / "ledger",
-        env={**os.environ, "PYTHONPATH": str(FIXTURES / "ledger")},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        _wait_http(f"http://127.0.0.1:{port}/")
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        proc.kill()
-        proc.wait(timeout=10)
+    with tempfile.TemporaryFile() as stderr:
+        proc = subprocess.Popen(
+            [FIXTURE_PY, str(FIXTURES / "ledger" / "ledger_ws.py"), str(port)],
+            cwd=FIXTURES / "ledger",
+            env={**os.environ, "PYTHONPATH": str(FIXTURES / "ledger")},
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+        )
+        try:
+            try:
+                wait_http(f"http://127.0.0.1:{port}/")
+            except RuntimeError as exc:
+                stderr.seek(0)
+                tail = stderr.read().decode("utf-8", "replace")[-2000:]
+                raise RuntimeError(f"{exc}; the ledger fixture wrote:\n{tail}") from None
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            proc.kill()
+            proc.wait(timeout=10)
 
 
 def _robot(suite: Path, outdir: Path, *variables: str) -> subprocess.CompletedProcess:
@@ -96,7 +90,7 @@ def _robot(suite: Path, outdir: Path, *variables: str) -> subprocess.CompletedPr
 
 @pytest.mark.parametrize("suite", ["requests_import.robot", "requests_cookbook.robot", "ws_cookbook.robot"])
 def test_requests_cookbook(suite: str, tmp_path: Path) -> None:
-    if not _has_modules(ROBOT_PY, "robot", "RequestsLibrary"):
+    if not has_modules(ROBOT_PY, "robot", "RequestsLibrary"):
         pytest.skip("needs robotframework-requests (RF_MCP_COOKBOOK_PYTHON)")
     with _ledger() as url:
         res = _robot(COOKBOOK / suite, tmp_path, f"LEDGER_URL:{url}", f"LEDGER_USER:cb-{tmp_path.name[-8:]}")
@@ -117,7 +111,7 @@ def _serve(directory: Path) -> Iterator[str]:
         stderr=subprocess.DEVNULL,
     )
     try:
-        _wait_http(f"http://127.0.0.1:{port}/")
+        wait_http(f"http://127.0.0.1:{port}/")
         yield f"http://127.0.0.1:{port}"
     finally:
         proc.kill()
@@ -149,20 +143,10 @@ def _widget_site(tmp_path: Path) -> Iterator[str]:
     ],
 )
 def test_locator_cookbook(suite: str, library: str, tmp_path: Path) -> None:
-    if not _has_modules(ROBOT_PY, "robot", library):
+    if not has_modules(ROBOT_PY, "robot", library):
         pytest.skip(f"needs {library} (RF_MCP_COOKBOOK_PYTHON)")
     with _widget_site(tmp_path) as url:
         res = _robot(COOKBOOK / suite, tmp_path / "out", f"URL:{url}")
-    output = res.stdout + res.stderr
-    for marker in MISSING_BROWSER_MARKERS:
-        if res.returncode != 0 and marker in output:
-            pytest.skip(f"{library} is installed but its browser is not ({marker!r}); run `rfbrowser init` or set PLAYWRIGHT_BROWSERS_PATH")
+    if res.returncode != 0 and (reason := missing_browser(library, res.stdout + res.stderr)):
+        pytest.skip(reason)
     assert res.returncode == 0, res.stdout[-4000:] + res.stderr[-2000:]
-
-
-MISSING_BROWSER_MARKERS = (
-    "Executable doesn't exist",
-    "rfbrowser init",
-    "Unable to obtain driver",
-    "cannot find Chrome binary",
-)

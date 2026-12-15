@@ -89,6 +89,9 @@ warn_unused_ignores = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "integration: needs the integration environment from scripts/setup_test_envs.py; CI runs them with -m integration --fail-on-skip",
+]
 
 [tool.coverage.run]
 branch = true
